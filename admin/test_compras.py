@@ -823,7 +823,7 @@ class TestInventarioHistorialSinRecurrentes(_Base):
         self.h_inv = {'X-Compras-Token': compras.crear_sesion(inv)}
         self.h_reg = {'X-Compras-Token': compras.crear_sesion(reg)}
         self.insumos = compras.crear_categoria('Insumos tabs', 'operacion')
-        base = {'fecha': '2026-09-10', 'tipo_gasto': 'variable', 'moneda': 'CLP',
+        base = {'fecha': compras._hoy_cl(), 'tipo_gasto': 'variable', 'moneda': 'CLP',
                 'categoria_id': self.insumos, 'total': 1000}
         self.normal = compras.crear_compra(dict(base), [])
         self.pendiente = compras.crear_compra(dict(base, detalle_pendiente=True), [])
@@ -832,6 +832,10 @@ class TestInventarioHistorialSinRecurrentes(_Base):
         vial = compras.crear_proveedor('Dr. Confidencial tabs')
         compras.actualizar_proveedor(vial, confidencial=True)
         self.honorario = compras.crear_compra(dict(base, proveedor_id=vial), [])
+        # Una compra de hace 3 meses: fuera de la ventana de Inventario.
+        viejo = compras.historial_desde_minimo(compras.historial_desde_minimo())
+        self.vieja = compras.crear_compra(dict(base, fecha=viejo), [])
+        self.vieja_pend = compras.crear_compra(dict(base, fecha=viejo, detalle_pendiente=True), [])
         self.sub, _ = compras.crear_suscripcion({'nombre': 'Internet', 'monto': 1000, 'dia_mes': 28,
                                                  'categoria_id': self.insumos,
                                                  'fecha_inicio': '2026-09-01'})
@@ -850,10 +854,26 @@ class TestInventarioHistorialSinRecurrentes(_Base):
         self.assertEqual(r.status_code, 200)
         ids = {c['id'] for c in r.get_json()['compras']}
         self.assertEqual(ids, {self.normal, self.pendiente})
-        r = self.app.get('/api/compras/compras?desde=2026-01-01&hasta=2026-12-31', headers=self.h_inv)
+        self.assertEqual(r.get_json()['desde_minimo'], compras.historial_desde_minimo())
+        # pedir un período más largo no sirve: el servidor lo recorta a la ventana
+        r = self.app.get('/api/compras/compras?desde=2000-01-01&hasta=2099-12-31', headers=self.h_inv)
         self.assertEqual({c['id'] for c in r.get_json()['compras']}, {self.normal, self.pendiente})
-        todo = {c['id'] for c in self.app.get('/api/compras/compras', headers=self.h_reg).get_json()['compras']}
-        self.assertTrue({self.sueldo, self.honorario} <= todo)
+        r = self.app.get('/api/compras/compras', headers=self.h_reg).get_json()
+        self.assertIsNone(r['desde_minimo'])
+        self.assertTrue({self.sueldo, self.honorario, self.vieja} <= {c['id'] for c in r['compras']})
+
+    def test_no_abre_por_su_numero_una_compra_mas_antigua(self):
+        self.assertEqual(self.app.get(f'/api/compras/compras/{self.vieja}', headers=self.h_inv).status_code, 404)
+        self.assertEqual(self.app.get(f'/api/compras/compras/{self.vieja}', headers=self.h_reg).status_code, 200)
+        # una factura vieja que espera sus productos sí: la necesita «Por detallar»
+        self.assertEqual(self.app.get(f'/api/compras/compras/{self.vieja_pend}', headers=self.h_inv).status_code, 200)
+
+    def test_ventana_de_dos_meses(self):
+        f = compras.historial_desde_minimo
+        self.assertEqual(f('2026-12-10'), '2026-10-10')
+        self.assertEqual(f('2026-01-15'), '2025-11-15')
+        self.assertEqual(f('2026-04-30'), '2026-02-28')
+        self.assertEqual(f('2026-05-31'), '2026-03-31')
 
     def test_abre_lo_operativo_pero_no_un_sueldo_por_su_numero(self):
         for cid in (self.normal, self.pendiente):

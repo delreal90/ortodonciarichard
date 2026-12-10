@@ -2007,6 +2007,12 @@ Recurrentes y sus 4 rutas). Admin y registro tienen las tres; solicitante y lect
   ni SII en lo que ve.
 - **No edita compras** (no tiene `editar_compras`): las dos rutas de edición devuelven 404
   y el botón no aparece. Sí registra compras nuevas y detalla facturas.
+- **Solo los últimos 2 meses y sin el total** (pedido 2026-12-10): `compras_listar` recorta
+  `desde` a `compras.historial_desde_minimo()` (hoy − `HISTORIAL_MESES_OPERACION` meses) pida
+  lo que pida, y devuelve `desde_minimo`; con eso el frontend fija la fecha mínima y reemplaza
+  la línea «N compras · total $X» por «Se muestran las compras desde el …».
+  `_compra_abrible` tampoco abre por su número una compra anterior (ni su foto), **salvo una
+  factura pendiente de detalle**, que «Por detallar» necesita sea de la fecha que sea.
 - `suscripciones` (listar, crear, actualizar, cortar) → `_require_compras('recurrentes')`, y
   Nueva compra no le ofrece el tipo «Recurrente (mensual)».
 - ⚠️ Lo que el rol ve depende de la **categoría** (ámbito) y de la marca 🔒 del proveedor: un

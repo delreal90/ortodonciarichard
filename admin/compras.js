@@ -970,7 +970,12 @@ RENDER.historial = async () => {
       const suma = j.compras.filter(c => (c.naturaleza || 'gasto') !== 'duplicado')
         .reduce((a, c) => a + montoFila(c), 0);
       const cortada = j.compras.length >= 200 && !q.get('desde') && !q.get('forma_pago');
-      $('#hResumen').innerHTML = j.compras.length
+      // Inventario: ve solo los últimos meses y sin el total (lo decide el servidor).
+      if (j.desde_minimo) {
+        $('#hDesde').min = j.desde_minimo;
+        if (!$('#hDesde').value || $('#hDesde').value < j.desde_minimo) $('#hDesde').value = j.desde_minimo;
+        $('#hResumen').innerHTML = `Se muestran las compras desde el <b>${esc(fechaCorta(j.desde_minimo))}</b> (últimos 2 meses).`;
+      } else $('#hResumen').innerHTML = j.compras.length
         ? `<b>${j.compras.length}</b> compra(s) · total <b>${clp(suma)}</b>` +
           (cortada ? ' <span class="muted">(solo las últimas 200 — elige un período o una tarjeta para ver el total completo)</span>' : '')
         : '';

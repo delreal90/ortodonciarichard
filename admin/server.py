@@ -7570,14 +7570,19 @@ def _destino_oculto(u, categoria_id=None, proveedor_id=None):
 
 
 def _compra_abrible(u, cid):
-    """La compra si este usuario la puede abrir, o None. Sin la capacidad 'historial'
-    (rol Inventario) solo se abren las facturas que esperan sus productos: es lo único
-    que necesita «Por detallar», y abrir cualquier otra por su número sería tener el
-    Historial por la puerta de atrás."""
+    """La compra si este usuario la puede abrir, o None. Una factura que espera sus
+    productos se abre siempre (la necesita «Por detallar»). Las demás piden 'historial',
+    y el rol Inventario solo abre las de su ventana de meses: abrir una más antigua por
+    su número sería tener el Historial completo por la puerta de atrás."""
     c = _compras.obtener_compra(cid, solo_ambito=_ambito_de(u))
     if not c:
         return None
-    if not _compras.tiene_cap(u['rol'], 'historial') and c.get('detalle_estado') != 'pendiente':
+    if c.get('detalle_estado') == 'pendiente':
+        return c          # «Por detallar» la necesita, sea de la fecha que sea
+    if not _compras.tiene_cap(u['rol'], 'historial'):
+        return None
+    # Inventario no abre por su número una compra anterior a lo que su Historial muestra.
+    if _ambito_de(u) and (c.get('fecha') or '') < _compras.historial_desde_minimo():
         return None
     return c
 
@@ -8286,14 +8291,19 @@ def compras_listar():
     if err:
         return err
     a = request.args
-    return jsonify({'ok': True, 'compras': _compras.listar_compras(
-        desde=a.get('desde') or None, hasta=a.get('hasta') or None,
+    desde = a.get('desde') or None
+    # Inventario: solo los últimos meses, se pida lo que se pida.
+    minimo = _compras.historial_desde_minimo() if _ambito_de(u) else None
+    if minimo and (not desde or desde < minimo):
+        desde = minimo
+    return jsonify({'ok': True, 'desde_minimo': minimo, 'compras': _compras.listar_compras(
+        desde=desde, hasta=a.get('hasta') or None,
         proveedor_id=a.get('proveedor_id') or None, categoria_id=a.get('categoria_id') or None,
         tipo_gasto=a.get('tipo_gasto') or None, solo_ambito=_ambito_de(u),
         forma_pago=a.get('forma_pago') or None,
         # Con un período o una tarjeta elegidos se trae todo: para cuadrar contra la
         # cartola, una lista cortada en 200 daría un total que no calza.
-        limite=5000 if (a.get('desde') or a.get('forma_pago')) else 200)})
+        limite=5000 if (desde or a.get('forma_pago')) else 200)})
 
 @app.route('/api/compras/compras/<int:cid>', methods=['GET'])
 def compras_obtener(cid):

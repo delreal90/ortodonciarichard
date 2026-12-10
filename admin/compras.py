@@ -43,6 +43,22 @@ def _hoy_cl():
     return ahora_cl().date().isoformat()
 
 
+# El rol con `solo_operacion` (Inventario) ve en el Historial solo los últimos meses
+# (pedido del usuario 2026-12-10): lo que necesita para el día a día, no años de gasto.
+HISTORIAL_MESES_OPERACION = 2
+
+
+def historial_desde_minimo(hoy=None):
+    """'AAAA-MM-DD' de hace HISTORIAL_MESES_OPERACION meses (el 31 cae en el último día
+    del mes si ese mes es más corto)."""
+    import calendar
+    a, m, d = (int(x) for x in (hoy or _hoy_cl()).split('-'))
+    m -= HISTORIAL_MESES_OPERACION
+    while m < 1:
+        m += 12; a -= 1
+    return f'{a:04d}-{m:02d}-{min(d, calendar.monthrange(a, m)[1]):02d}'
+
+
 # La base vive junto al resto del estado persistente (patient_index.json, etc.).
 _BASE_DIR = Path(os.environ.get('PATIENT_INDEX_PATH',
                                 Path(__file__).parent / 'patient_index.json')).parent
