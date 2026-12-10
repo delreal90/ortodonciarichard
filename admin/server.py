@@ -7048,6 +7048,63 @@ def clinico_muestra():
     return jsonify({'ok': True, 'muestra': clinico.muestra(_clinico_filtros())})
 
 
+# ── BUSCADOR DE CASOS (casos.py) ──────────────────────────────────────────────
+# Tratamientos armados desde la agenda: buscar por doctor, aparato, edad al
+# inicio, fase. Devuelven RUT y nombre -> ADMIN_TOKEN (regla 4).
+
+def _casos_filtros():
+    a = request.args
+    def _ent(k):
+        v = (a.get(k) or '').strip()
+        return int(v) if v.isdigit() else None
+    return {
+        'doctor': (a.get('doctor') or '').strip(),
+        'familias': [x for x in (a.get('familias') or '').split(',') if x],
+        'tipo': (a.get('tipo') or '').strip(),
+        'fase': (a.get('fase') or '').strip(),
+        'estado': (a.get('estado') or '').strip(),
+        'sexo': (a.get('sexo') or '').strip().upper()[:1],
+        'edad_min': _ent('edad_min'),
+        'edad_max': _ent('edad_max'),
+        'desde': (a.get('desde') or '').strip()[:10],
+        'hasta': (a.get('hasta') or '').strip()[:10],
+        'solo_confiables': a.get('solo_confiables') == '1',
+        'solo_terminados': a.get('solo_terminados') == '1',
+    }
+
+
+@app.route('/api/casos/buscar', methods=['GET'])
+def casos_buscar():
+    if not _check_admin_token():
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    import casos
+    try:
+        offset = max(0, int(request.args.get('offset') or 0))
+    except ValueError:
+        offset = 0
+    try:
+        return jsonify(casos.buscar(_casos_filtros(), limite=50, offset=offset))
+    except Exception as e:
+        log.warning('[casos] buscar fallo: %r', e)
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+@app.route('/api/casos/paciente', methods=['GET'])
+def casos_paciente():
+    if not _check_admin_token():
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    import casos
+    return jsonify(casos.linea_tiempo(request.args.get('rut') or ''))
+
+
+@app.route('/api/casos/motivos-sin-clasificar', methods=['GET'])
+def casos_motivos_sin_clasificar():
+    if not _check_admin_token():
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    import casos
+    return jsonify({'ok': True, 'motivos': casos.motivos_sin_clasificar()})
+
+
 @app.route('/api/clinico/export.csv', methods=['GET'])
 def clinico_export():
     """Las mediciones en filas planas, para analizarlas fuera.

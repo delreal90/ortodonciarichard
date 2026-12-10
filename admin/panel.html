@@ -105,6 +105,7 @@
     <a onclick="show('faq')" id="nav-faq"><i class="fa fa-question-circle"></i> FAQ</a>
     <a onclick="show('agenda')" id="nav-agenda"><i class="fa fa-calendar-check"></i> Agenda online</a>
     <a onclick="show('kpi')" id="nav-kpi"><i class="fa fa-gauge-high"></i> KPIs</a>
+    <a onclick="show('tratados')" id="nav-tratados"><i class="fa fa-magnifying-glass"></i> Casos tratados</a>
     <a onclick="show('clinico')" id="nav-clinico"><i class="fa fa-microscope"></i> Investigación</a>
     <a onclick="show('perfil')" id="nav-perfil"><i class="fa fa-people-group"></i> Perfil de pacientes</a>
     <a onclick="show('estadisticas')" id="nav-estadisticas"><i class="fa fa-chart-column"></i> Estadísticas</a>
@@ -597,6 +598,93 @@
           <button class="btn btn-sm" onclick="perfilGeocodificar()">📍 Ubicar direcciones nuevas</button>
           <span id="pf-geo-estado" class="nota" style="font-size:.82rem"></span>
         </div>
+      </div>
+    </div>
+
+    <!-- ── CASOS TRATADOS (casos.py) ─────────────────────── -->
+    <div class="section" id="sec-tratados">
+      <h2>Casos tratados</h2>
+      <p class="desc">Cada tratamiento armado desde la agenda de 5 años: desde que se instala un
+        aparato hasta que se retira. Busca por doctor, aparato, edad al inicio o fase y mira
+        cuánto duraron. ⚠️ Sale solo de los <strong>motivos de las citas</strong>: las
+        evoluciones todavía no están en la base.</p>
+
+      <div class="card" style="margin-bottom:18px">
+        <h3 style="margin-bottom:12px">Conexión</h3>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+          <div style="flex:1;min-width:240px">
+            <label style="font-size:.82rem;color:#4A5568">Backend (producción)</label>
+            <input id="tr-url" value="https://ortodonciarichard.onrender.com"
+                   style="width:100%;padding:9px;border:1px solid #e2e8f0;border-radius:8px">
+          </div>
+          <div style="flex:1;min-width:200px">
+            <label style="font-size:.82rem;color:#4A5568">Admin token</label>
+            <input id="tr-token" type="password" placeholder="ADMIN_TOKEN"
+                   style="width:100%;padding:9px;border:1px solid #e2e8f0;border-radius:8px">
+          </div>
+          <button class="btn btn-primary" onclick="tratadosBuscar(0)">Conectar</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:18px">
+        <h3 style="margin-bottom:12px">Filtros</h3>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;font-size:.85rem">
+          <label>Doctor<br><select id="tr-doctor">
+            <option value="">Todos</option><option value="alberto">Dr. Alberto</option>
+            <option value="rodrigo">Dr. Rodrigo</option><option value="octavio">Dr. Octavio</option>
+          </select></label>
+          <label>Tipo<br><select id="tr-tipo">
+            <option value="">Todos</option><option value="integral">Integral (brackets/alineadores)</option>
+            <option value="interceptivo">Interceptivo (sin brackets)</option></select></label>
+          <label>Fase<br><select id="tr-fase">
+            <option value="">Todas</option><option value="fase_1">1ª fase (interceptiva)</option>
+            <option value="fase_2">2ª fase</option><option value="unica">Fase única</option>
+            <option value="retratamiento">Retratamiento</option></select></label>
+          <label>Situación<br><select id="tr-estado">
+            <option value="">Todas</option><option value="terminado">Terminado</option>
+            <option value="fase_terminada">Fase terminada</option>
+            <option value="en_curso">En curso</option>
+            <option value="sin_cierre">Sin cierre (dejó de venir)</option></select></label>
+          <label>Sexo<br><select id="tr-sexo"><option value="">Todos</option>
+            <option value="F">F</option><option value="M">M</option></select></label>
+          <label>Edad al inicio<br>
+            <input id="tr-edad-min" type="number" min="0" max="99" style="width:60px"> a
+            <input id="tr-edad-max" type="number" min="0" max="99" style="width:60px"></label>
+          <label>Inicio desde<br><input id="tr-desde" type="date"></label>
+          <label>hasta<br><input id="tr-hasta" type="date"></label>
+        </div>
+        <div style="margin-top:12px;font-size:.85rem">
+          <div style="margin-bottom:6px;color:#4A5568">Aparatos usados (el tratamiento debe tener <strong>todos</strong> los marcados):</div>
+          <div id="tr-familias" style="display:flex;flex-wrap:wrap;gap:6px 16px"></div>
+        </div>
+        <div style="margin-top:12px;display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:.85rem">
+          <label><input type="checkbox" id="tr-confiables"> Solo con inicio conocido (desde feb-2021)</label>
+          <button class="btn btn-primary" onclick="tratadosBuscar(0)">Buscar</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:18px">
+        <h3 style="margin-bottom:12px">Resumen</h3>
+        <div id="tr-resumen" style="font-size:.88rem">Conecta para buscar.</div>
+      </div>
+
+      <div class="card" style="margin-bottom:18px">
+        <h3 style="margin-bottom:12px">Tratamientos</h3>
+        <div id="tr-lista"></div>
+        <button class="btn btn-sm" id="tr-mas" style="display:none;margin-top:10px">Ver más</button>
+      </div>
+
+      <div class="card" id="tr-paciente-card" style="margin-bottom:18px;display:none">
+        <h3 style="margin-bottom:12px">Línea de tiempo del paciente</h3>
+        <div id="tr-paciente"></div>
+      </div>
+
+      <div class="card" style="margin-bottom:18px">
+        <h3 style="margin-bottom:6px">Motivos que el buscador no sabe leer</h3>
+        <p class="desc" style="margin-bottom:10px">Si alguno es un aparato, hay que sumarlo al
+          diccionario de <code>casos.py</code> para que cuente.</p>
+        <button class="btn btn-sm" onclick="tratadosMotivos()">Ver lista</button>
+        <div id="tr-motivos" style="margin-top:10px;font-size:.82rem"></div>
       </div>
     </div>
 
@@ -1928,6 +2016,7 @@ function show(sec) {
   if (sec === 'agenda') { loadAgenda(); initPacienteEstado(); }
   if (sec === 'kpi') initKpi();
   if (sec === 'clinico') initClinico();
+  if (sec === 'tratados') initTratados();
   if (sec === 'perfil') initPerfil();
   if (sec === 'estadisticas') initStats();
   if (sec === 'consentimientos') initConsentimientos();
@@ -2486,6 +2575,172 @@ async function perfilMapa() {
 // Patrón remoto de siempre y las claves COMPARTIDAS stats_url/stats_token:
 // una pestaña con sus propias claves hace que cambiar el token en Estadísticas
 // no surta efecto acá, y parece que el token no sirve.
+
+// ════════════════════════════════════════════════════════════════
+// CASOS TRATADOS (casos.py) — patrón remoto, claves compartidas
+// stats_url/stats_token (regla 7). Todo dato del backend pasa por _esc().
+// ════════════════════════════════════════════════════════════════
+let TR_OFFSET = 0, TR_FAMILIAS = null;
+const TR_ESTADO = {terminado: 'Terminado', fase_terminada: 'Fase terminada',
+                   en_curso: 'En curso', sin_cierre: 'Sin cierre'};
+const TR_FASE = {fase_1: '1ª fase', fase_2: '2ª fase', unica: 'Única',
+                 retratamiento: 'Retratamiento'};
+
+function initTratados() { remotoInit('tr-url', 'tr-token', () => tratadosBuscar(0)); }
+
+async function _trFetch(path) {
+  const r = await remotoFetch('tr-url', 'tr-token', path);
+  if (r.status === 403) throw new Error('Token inválido (403)');
+  const txt = await r.text();
+  try { return JSON.parse(txt); }
+  catch (e) { throw new Error(`${path} respondió ${r.status} y no fue JSON.`); }
+}
+
+function _trFiltros() {
+  const p = new URLSearchParams();
+  const set = (k, id) => { const v = document.getElementById(id).value; if (v) p.set(k, v); };
+  set('doctor', 'tr-doctor'); set('tipo', 'tr-tipo'); set('fase', 'tr-fase');
+  set('estado', 'tr-estado'); set('sexo', 'tr-sexo'); set('edad_min', 'tr-edad-min');
+  set('edad_max', 'tr-edad-max'); set('desde', 'tr-desde'); set('hasta', 'tr-hasta');
+  const fam = [...document.querySelectorAll('.tr-fam')].filter(c => c.checked).map(c => c.value);
+  if (fam.length) p.set('familias', fam.join(','));
+  if (document.getElementById('tr-confiables').checked) p.set('solo_confiables', '1');
+  return p;
+}
+
+function _trPintarFamilias(fams) {
+  if (TR_FAMILIAS) return;
+  TR_FAMILIAS = fams || {};
+  document.getElementById('tr-familias').innerHTML = Object.entries(TR_FAMILIAS).map(([k, v]) =>
+    `<label><input type="checkbox" class="tr-fam" value="${_esc(k)}"> ${_esc(v)}</label>`).join('');
+}
+
+async function tratadosBuscar(offset) {
+  localStorage.setItem('stats_token', remotoToken('tr-token'));
+  localStorage.setItem('stats_url', remotoUrl('tr-url'));
+  TR_OFFSET = offset || 0;
+  const res = document.getElementById('tr-resumen');
+  const lista = document.getElementById('tr-lista');
+  if (!TR_OFFSET) { res.textContent = 'Buscando…'; lista.innerHTML = ''; }
+  const p = _trFiltros(); p.set('offset', TR_OFFSET);
+  try {
+    const d = await _trFetch('/api/casos/buscar?' + p.toString());
+    if (!d.ok) throw new Error(d.error || 'Error');
+    _trPintarFamilias(d.familias);
+    if (!TR_OFFSET) res.innerHTML = _trResumenHtml(d.resumen);
+    _trPintarLista(d);
+  } catch (e) {
+    res.innerHTML = `<span style="color:#c53030">${_esc(e.message)}</span>`;
+  }
+}
+
+function _trResumenHtml(r) {
+  const tile = (t, v, sub) => `<div style="background:#F0F5FB;border-radius:10px;padding:10px 14px;min-width:140px">
+      <div style="font-size:.75rem;color:#4A5568">${t}</div>
+      <div style="font-size:1.35rem;font-weight:700;color:#1A2E4A">${v}</div>
+      <div style="font-size:.72rem;color:#718096">${sub || ''}</div></div>`;
+  const est = Object.entries(r.por_estado || {}).map(([k, n]) =>
+    `${_esc(TR_ESTADO[k] || k)}: ${n}`).join(' · ');
+  const dur = r.meses_mediana != null
+    ? tile('Duración (mediana)', `${r.meses_mediana} meses`,
+           `la mitad entre ${r.meses_p25} y ${r.meses_p75} · promedio ${r.meses_promedio}`)
+    : tile('Duración', '—', `hacen falta ${r.min_casos} terminados; hay ${r.n_duracion}`);
+  return `<div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+      ${tile('Tratamientos', r.n, `${r.pacientes} pacientes`)}
+      ${dur}
+      ${r.controles_promedio != null ? tile('Controles', r.controles_promedio, 'promedio por tratamiento terminado') : ''}
+      ${r.urgencias_promedio != null ? tile('Urgencias', r.urgencias_promedio, 'aparato suelto/roto, promedio') : ''}
+      ${r.edad_mediana != null ? tile('Edad al inicio', r.edad_mediana, 'mediana, años') : ''}
+    </div>
+    <div style="font-size:.8rem;color:#4A5568">${est}</div>
+    <div style="font-size:.76rem;color:#718096;margin-top:6px">La duración se calcula solo con
+      tratamientos <strong>terminados</strong> cuyo inicio se conoce (${r.n_duracion} casos).
+      ${r.inicio_no_confiable} empezaron antes de que parta la agenda guardada y no entran.
+      ${r.sin_edad ? `${r.sin_edad} sin fecha de nacimiento en la base (no tienen edad).` : ''}</div>`;
+}
+
+function _trPintarLista(d) {
+  const el = document.getElementById('tr-lista');
+  const items = d.episodios || [];
+  if (!items.length && !TR_OFFSET) {
+    el.innerHTML = '<p style="font-size:.85rem;color:#718096">Ningún tratamiento calza con esos filtros.</p>';
+    document.getElementById('tr-mas').style.display = 'none';
+    return;
+  }
+  const fam = f => (f || []).map(k => _esc((TR_FAMILIAS || {})[k] || k).split(' (')[0]).join(', ');
+  const filas = items.map(x => `<tr style="border-bottom:1px solid #f1f5f9">
+      <td style="padding:7px 6px"><a href="#" data-rut="${_esc(x.rut)}" class="tr-ver"
+          style="color:#1A2E4A"><strong>${_esc(x.nombre || x.rut)}</strong></a></td>
+      <td>${_esc(x.doctor)}</td>
+      <td style="white-space:nowrap">${_esc(_fechaCorta(x.inicio))}</td>
+      <td style="white-space:nowrap">${x.fin ? _esc(_fechaCorta(x.fin)) : '—'}</td>
+      <td>${x.meses != null ? _esc(x.meses) : ''}</td>
+      <td>${x.edad_inicio != null ? _esc(x.edad_inicio) : '—'}</td>
+      <td>${_esc(TR_FASE[x.fase] || x.fase)}</td>
+      <td>${fam(x.familias)}</td>
+      <td>${_esc(TR_ESTADO[x.estado] || x.estado)}${x.inicio_confiable ? '' :
+          '<br><span style="color:#d69e2e;font-size:.75rem">inicio antes de la base</span>'}</td>
+    </tr>`).join('');
+  const html = `<table style="width:100%;font-size:.82rem;border-collapse:collapse">
+      <thead><tr style="text-align:left;color:#4A5568">
+      <th>Paciente</th><th>Doctor</th><th>Inicio</th><th>Fin</th><th>Meses</th><th>Edad</th>
+      <th>Fase</th><th>Aparatos</th><th>Situación</th></tr></thead><tbody>${filas}</tbody></table>`;
+  if (TR_OFFSET) el.querySelector('tbody').insertAdjacentHTML('beforeend', filas);
+  else el.innerHTML = html;
+  el.querySelectorAll('a.tr-ver').forEach(a => a.onclick = (ev) => {
+    ev.preventDefault(); tratadosPaciente(a.dataset.rut);
+  });
+  const mas = document.getElementById('tr-mas');
+  const siguiente = TR_OFFSET + items.length;
+  mas.style.display = siguiente < d.total ? '' : 'none';
+  mas.textContent = `Ver más (${siguiente} de ${d.total})`;
+  mas.onclick = () => tratadosBuscar(siguiente);
+}
+
+async function tratadosPaciente(rut) {
+  const card = document.getElementById('tr-paciente-card');
+  const el = document.getElementById('tr-paciente');
+  card.style.display = ''; el.textContent = 'Cargando…';
+  card.scrollIntoView({behavior: 'smooth'});
+  try {
+    const d = await _trFetch('/api/casos/paciente?rut=' + encodeURIComponent(rut));
+    if (!d.ok) throw new Error(d.error || 'Error');
+    const eps = (d.episodios || []).map(e => `<li>${_esc(TR_FASE[e.fase] || e.fase)} ·
+        ${_esc(_fechaCorta(e.inicio))} → ${e.fin ? _esc(_fechaCorta(e.fin)) : 'sigue'}
+        (${_esc(e.meses)} meses, ${_esc(TR_ESTADO[e.estado] || e.estado)}) ·
+        ${(e.aparatos || []).map(a => _esc(a.motivo || a.familia)).join(', ')}</li>`).join('');
+    const color = {instalacion: '#2f855a', preparacion: '#2b6cb0', retiro_total: '#c53030',
+                   retiro_fase: '#dd6b20', contencion: '#805ad5', urgencia: '#d69e2e'};
+    const citas = (d.citas || []).map(c => {
+      const ocurrio = c.estado === 'atendido' || c.estado === 'en_sillon';
+      return `<tr style="border-bottom:1px solid #f1f5f9;${ocurrio ? '' : 'color:#a0aec0'}">
+        <td style="padding:4px 6px;white-space:nowrap">${_esc(c.fecha)}</td>
+        <td>${_esc(c.doctor)}</td><td>${_esc(c.motivo)}</td>
+        <td style="color:${color[c.tipo] || 'inherit'}">${_esc(c.tipo)}${c.familia ? ' · ' + _esc(c.familia) : ''}</td>
+        <td>${_esc(c.estado)}</td></tr>`;
+    }).join('');
+    el.innerHTML = `<p style="font-size:.85rem;margin-bottom:8px">Tratamientos que armó el sistema:</p>
+      <ul style="font-size:.83rem;margin:0 0 12px 18px">${eps || '<li>ninguno</li>'}</ul>
+      <div style="max-height:420px;overflow:auto"><table style="width:100%;font-size:.8rem;border-collapse:collapse">
+      <thead><tr style="text-align:left;color:#4A5568"><th>Fecha</th><th>Doctor</th><th>Motivo</th>
+      <th>Cómo lo leyó</th><th>Estado</th></tr></thead><tbody>${citas}</tbody></table></div>
+      <p style="font-size:.75rem;color:#718096;margin-top:6px">En gris, citas que no ocurrieron (no cuentan).</p>`;
+  } catch (e) {
+    el.innerHTML = `<span style="color:#c53030">${_esc(e.message)}</span>`;
+  }
+}
+
+async function tratadosMotivos() {
+  const el = document.getElementById('tr-motivos');
+  el.textContent = 'Cargando…';
+  try {
+    const d = await _trFetch('/api/casos/motivos-sin-clasificar');
+    el.innerHTML = (d.motivos || []).map(m =>
+      `${_esc(m.motivo)} <span style="color:#718096">(${_esc(m.citas)})</span>`).join(' · ') || 'Ninguno.';
+  } catch (e) {
+    el.innerHTML = `<span style="color:#c53030">${_esc(e.message)}</span>`;
+  }
+}
 
 function initClinico() { remotoInit('clinico-url', 'clinico-token', loadClinico); }
 

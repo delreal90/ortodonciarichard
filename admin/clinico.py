@@ -720,7 +720,19 @@ def proyectar_todo():
     finally:
         con.close()
 
+    # Los tratamientos armados desde la agenda (casos.py). Despues de la
+    # transaccion de arriba porque leen `pacientes` (edad al inicio), y en su
+    # propio try: un fallo ahi no deshace el registro clinico.
+    n_episodios = None
+    try:
+        import casos
+        n_episodios = casos.proyectar()['episodios']
+    except Exception as e:
+        log.warning('[clinico] no se pudieron proyectar los episodios: %r', e)
+        errores['casos'] = str(e)
+
     return {'ok': True, 'informes': len(informes), 'mediciones': len(mediciones),
+            'episodios': n_episodios,
             'oclusion': len(oclusion), 'hallazgos': len(hallazgos),
             'ordenes': len(ordenes), 'tamizajes': len(tamizajes),
             'eventos': len(eventos), 'pacientes': len(pac),

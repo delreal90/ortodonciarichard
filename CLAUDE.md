@@ -5097,6 +5097,56 @@ inventados** (repo público): copian la forma de las respuestas reales.
 
 ---
 
+## Buscador de casos tratados (`admin/casos.py`, 2026-12-10)
+
+Pedido del Dr. Alberto: buscar pacientes por doctor, aparato (p. ej. distalizador tipo
+Carriere), edad al inicio, fase, y ver cuánto duraron sus tratamientos. Es la fase 1 de un
+plan de 4 (2: guardar las evoluciones completas desde el F2; 3: mostrar casos parecidos a un
+paciente, solo con su autorización; 4: "pacientes como este" automático y explicable).
+
+**De dónde sale:** SOLO de `citas` (5 años de agenda) + `pacientes` de `clinica.db`. Cero
+red. `armar_episodios()` recorre las citas **que ocurrieron** de cada paciente con los tres
+ortodoncistas (Vial y Rx no cuentan) y arma "episodios": se abre con una **instalación**
+(si hubo impresión/separaciones ≤60 días antes, el inicio es esa fecha), se cierra con un
+**retiro total** o la primera cita de **contención** (`terminado`), con un **retiro de fase**
+si no hay brackets ni alineadores (`fase_terminada`), o tras **9 meses sin citas**
+(`sin_cierre`, fin = última cita). Lo abierto es `en_curso`.
+
+⚠️ **Tiene su propio diccionario de motivos, NO reusa las listas de kpi/control_dental**:
+esas contestan "¿inició?" o "¿mando el correo?". Ej.: `retenedor fijo` es INICIO para el
+embudo comercial y acá es el FIN (contención). Familias de aparato en `casos.FAMILIAS`
+(brackets, alineadores, distalizador, expansor, clase II funcional, clase III, barra/Nance,
+placa, 2x4, microtornillos, reinicio). Refinamientos, cadenetas y arcos son control y
+**nunca abren** un episodio; un microtornillo solo suma su familia al episodio abierto; una
+placa dentro del año siguiente a un cierre es contención.
+
+**Fase (`_fase`) es una REGLA, no un dato:** sin brackets ni alineadores = `fase_1`
+(interceptivo); integral después de un interceptivo = `fase_2`; integral sin previo =
+`unica`; integral después de otro integral = `retratamiento`. ⏳ Falta que el Dr. confirme
+si así reconoce él una segunda fase.
+
+**Estadística honesta:** la duración (mediana, p25-p75, promedio, controles y urgencias)
+usa solo episodios **terminados** con inicio conocido. `inicio_confiable=0` marca al que ya
+venía en tratamiento cuando parte la base (controles en los 120 días previos al primer
+"inicio", o inicio antes de feb-2021). Nada con menos de `MIN_CASOS` (5).
+**La edad es a la fecha del inicio** (con `pacientes.fecha_nacimiento`), no la de hoy.
+
+**Base (regla 9):** tablas `episodios` y `episodio_aparatos` en `clinica.db`, que
+`casos.proyectar()` borra y rehace. Corre al final de `clinico.proyectar_todo()` (nocturna,
+en su propio try) y al consultar si la última pasó hace >6 h. Medido: 0,6 s.
+
+**Endpoints** (ADMIN_TOKEN, devuelven RUT y nombre): `GET /api/casos/buscar` (filtros
+`doctor, familias=a,b, tipo, fase, estado, sexo, edad_min, edad_max, desde, hasta,
+solo_confiables, solo_terminados, offset`), `GET /api/casos/paciente?rut=` (cada cita con
+cómo la leyó el sistema + sus episodios), `GET /api/casos/motivos-sin-clasificar`.
+**Panel:** pestaña "🔎 Casos tratados" (id `tratados` — `casos` ya era la de las fotos del
+sitio). Pruebas: `test_casos.py` (20).
+
+**Límites:** el ~17 % de las citas no trae motivo (un aparato instalado ahí no se ve); el
+inicio de los que empezaron antes de 2021 no se conoce; sin evoluciones (fase 2).
+
+---
+
 ## WhatsApp MCP — Configuración
 
 El MCP de WhatsApp está **instalado y funcionando**. Permite a Claude leer y enviar mensajes de WhatsApp.
