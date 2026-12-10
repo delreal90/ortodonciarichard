@@ -1038,12 +1038,12 @@ async function verCompra(id) {
       ${foto}
       <div class="flex" style="margin-top:16px">
         ${puede('registrar') && c.detalle_estado === 'pendiente' ? `<button class="btn gold sm" id="detIr">📥 Ingresar productos</button>` : ''}
-        ${puede('registrar') && puede('historial') ? `<button class="btn gold sm" id="editCompra">✏️ Editar compra</button>` : ''}
+        ${puede('editar_compras') ? `<button class="btn gold sm" id="editCompra">✏️ Editar compra</button>` : ''}
         ${puede('admin') ? `<button class="btn ghost sm" id="natCompra" title="Inversión, ahorro, duplicado…">🏷️ ¿Es gasto del mes?</button>` : ''}
         <div class="spacer"></div>
         ${puede('admin') ? `<button class="btn danger sm" id="delCompra">Eliminar</button>` : ''}
         <button class="btn ghost sm" onclick="document.getElementById('modalRoot').innerHTML=''">Cerrar</button></div>`);
-    if (puede('registrar') && puede('historial')) m.querySelector('#editCompra').onclick = () => editarCompra(c);
+    if (puede('editar_compras')) m.querySelector('#editCompra').onclick = () => editarCompra(c);
     if (puede('admin')) {
       m.querySelector('#natCompra').onclick = () => marcarNaturaleza(c);
       $$('[data-item]', m).forEach(b => b.onclick = () =>

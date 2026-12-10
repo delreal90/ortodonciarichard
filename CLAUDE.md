@@ -1993,19 +1993,26 @@ que se encontró y se corrigió:
   rol veía con monto. «Reparaciones» queda en operación a propósito.
 - Pruebas: `TestInventarioNoVeNiAnota` en `test_compras.py`.
 
-**Inventario sin Historial ni Recurrentes (2026-10-01, pedido del usuario).** Dos
-capacidades nuevas en `CAPS`: **`historial`** (pestaña Historial: la lista de todas las
-compras, abrir cualquiera y editarla) y **`recurrentes`** (pestaña Recurrentes y sus 4 rutas).
-Las tienen admin y registro; solicitante y lectura conservan `historial` (ya lo veían).
-Inventario **no tiene ninguna de las dos** y se cierra en el servidor, no solo en el botón:
-- `GET /compras` → 403. `compras/<id>`, `foto/<nombre>` y `compras/actualizar` pasan por
-  `server._compra_abrible()`: sin `historial` solo se abre una factura **pendiente de
-  detalle** (lo único que necesita «📥 Por detallar»); cualquier otra por su número da 404.
+**Inventario: Historial solo de lo operativo, sin Recurrentes (2026-10-01 · 2026-12-10).**
+Capacidades en `CAPS`: **`historial`** (pestaña Historial: lista y detalle de compras),
+**`editar_compras`** (✏️ Editar compra y `compras/actualizar`) y **`recurrentes`** (pestaña
+Recurrentes y sus 4 rutas). Admin y registro tienen las tres; solicitante y lectura,
+`historial`.
+- El 2026-10-01 se le quitó el Historial entero a Inventario; el **2026-12-10** el usuario
+  pidió que lo vea, pero **solo lo que ya puede ver** (brackets e insumos sí; PreviRed,
+  sueldos, SII y proveedores 🔒 no). Inventario volvió a tener `historial`, y el filtro lo
+  pone `solo_operacion` **en el servidor**: `listar_compras(solo_ambito=)`,
+  `server._compra_abrible()` (detalle por número → 404) y `foto/<nombre>`
+  (`compra_de_foto`). Verificado sobre la copia local: no aparece ningún sueldo, PreviRed
+  ni SII en lo que ve.
+- **No edita compras** (no tiene `editar_compras`): las dos rutas de edición devuelven 404
+  y el botón no aparece. Sí registra compras nuevas y detalla facturas.
 - `suscripciones` (listar, crear, actualizar, cortar) → `_require_compras('recurrentes')`, y
   Nueva compra no le ofrece el tipo «Recurrente (mensual)».
-- Sigue pudiendo registrar compras, detallar facturas, Stock, Escanear, Solicitudes y
-  Etiquetas.
-- Pruebas: `TestInventarioSinHistorialNiRecurrentes`.
+- ⚠️ Lo que el rol ve depende de la **categoría** (ámbito) y de la marca 🔒 del proveedor: un
+  pago administrativo anotado en una categoría de operación, o sin categoría y a un proveedor
+  sin 🔒, le aparece. «Servicios» está en administración desde octubre.
+- Pruebas: `TestInventarioHistorialSinRecurrentes`.
 
 **Usuarios (2026-08-13):**
 - **Sin email obligatorio**: la columna `usuarios.email` es en realidad el NOMBRE DE

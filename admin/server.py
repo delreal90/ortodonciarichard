@@ -8301,9 +8301,10 @@ def compras_actualizar():
         return err
     d = request.json or {}
     cid = d.pop('id', None)
-    # El rol inventario no puede editar lo que no puede ver (un sueldo, un pago a un
-    # proveedor confidencial), ni mover una compra hacia algo que no ve.
-    if not _compras.tiene_cap(u['rol'], 'historial'):
+    # Editar compras ya registradas es de admin y registro: Inventario ve su Historial
+    # pero no lo edita. Y nadie edita lo que no ve (un sueldo, un proveedor confidencial)
+    # ni mueve una compra hacia algo que no ve.
+    if not _compras.tiene_cap(u['rol'], 'editar_compras'):
         return jsonify({'ok': False, 'error': 'Compra no encontrada'}), 404
     amb = _ambito_de(u)
     if amb:
@@ -8328,7 +8329,7 @@ def compras_editar():
     if err:
         return err
     d = request.json or {}
-    if not _compras.tiene_cap(u['rol'], 'historial'):
+    if not _compras.tiene_cap(u['rol'], 'editar_compras'):
         return jsonify({'ok': False, 'error': 'Compra no encontrada'}), 404
     try:
         cid = int(d.get('id'))

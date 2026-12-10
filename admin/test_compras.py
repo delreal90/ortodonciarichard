@@ -803,9 +803,10 @@ class TestInventarioNoVeNiAnota(_Base):
         self.assertEqual(r.status_code, 200)
 
 
-class TestInventarioSinHistorialNiRecurrentes(_Base):
-    """Pedido del usuario (2026-10-01): el rol Inventario no ve las pestañas Historial
-    ni Recurrentes. Se cierra en el SERVIDOR, no solo escondiendo el botón."""
+class TestInventarioHistorialSinRecurrentes(_Base):
+    """El rol Inventario no ve Recurrentes (pedido 2026-10-01). El Historial lo volvió a
+    ver el 2026-12-10, pero SOLO lo operativo y sin editar: ni sueldos, ni PreviRed, ni
+    proveedores 🔒. Se cierra en el SERVIDOR, no solo escondiendo el botón."""
 
     @classmethod
     def setUpClass(cls):
@@ -826,44 +827,62 @@ class TestInventarioSinHistorialNiRecurrentes(_Base):
                 'categoria_id': self.insumos, 'total': 1000}
         self.normal = compras.crear_compra(dict(base), [])
         self.pendiente = compras.crear_compra(dict(base, detalle_pendiente=True), [])
+        sueldos = compras.crear_categoria('Sueldos tabs', 'administracion')
+        self.sueldo = compras.crear_compra(dict(base, categoria_id=sueldos), [])
+        vial = compras.crear_proveedor('Dr. Confidencial tabs')
+        compras.actualizar_proveedor(vial, confidencial=True)
+        self.honorario = compras.crear_compra(dict(base, proveedor_id=vial), [])
         self.sub, _ = compras.crear_suscripcion({'nombre': 'Internet', 'monto': 1000, 'dia_mes': 28,
                                                  'categoria_id': self.insumos,
                                                  'fecha_inicio': '2026-09-01'})
 
     def test_las_capacidades(self):
-        self.assertNotIn('historial', compras.CAPS['inventario'])
+        self.assertIn('historial', compras.CAPS['inventario'])
+        self.assertNotIn('editar_compras', compras.CAPS['inventario'])
         self.assertNotIn('recurrentes', compras.CAPS['inventario'])
         for rol in ('admin', 'registro'):
-            self.assertTrue({'historial', 'recurrentes'} <= compras.CAPS[rol], rol)
+            self.assertTrue({'historial', 'editar_compras', 'recurrentes'} <= compras.CAPS[rol], rol)
         for rol in ('solicitante', 'lectura'):          # conservan lo que ya tenían
             self.assertIn('historial', compras.CAPS[rol])
 
-    def test_no_ve_la_lista_de_compras(self):
-        self.assertEqual(self.app.get('/api/compras/compras', headers=self.h_inv).status_code, 403)
-        self.assertEqual(self.app.get('/api/compras/compras', headers=self.h_reg).status_code, 200)
-
-    def test_no_abre_una_compra_por_su_numero_salvo_las_por_detallar(self):
-        r = self.app.get(f'/api/compras/compras/{self.normal}', headers=self.h_inv)
-        self.assertEqual(r.status_code, 404)
-        r = self.app.get(f'/api/compras/compras/{self.pendiente}', headers=self.h_inv)
-        self.assertEqual(r.status_code, 200)          # «Por detallar» sigue funcionando
-        r = self.app.get(f'/api/compras/compras/{self.normal}', headers=self.h_reg)
+    def test_ve_el_historial_solo_de_lo_operativo(self):
+        r = self.app.get('/api/compras/compras', headers=self.h_inv)
         self.assertEqual(r.status_code, 200)
+        ids = {c['id'] for c in r.get_json()['compras']}
+        self.assertEqual(ids, {self.normal, self.pendiente})
+        r = self.app.get('/api/compras/compras?desde=2026-01-01&hasta=2026-12-31', headers=self.h_inv)
+        self.assertEqual({c['id'] for c in r.get_json()['compras']}, {self.normal, self.pendiente})
+        todo = {c['id'] for c in self.app.get('/api/compras/compras', headers=self.h_reg).get_json()['compras']}
+        self.assertTrue({self.sueldo, self.honorario} <= todo)
+
+    def test_abre_lo_operativo_pero_no_un_sueldo_por_su_numero(self):
+        for cid in (self.normal, self.pendiente):
+            self.assertEqual(self.app.get(f'/api/compras/compras/{cid}', headers=self.h_inv).status_code, 200)
+        for cid in (self.sueldo, self.honorario):
+            self.assertEqual(self.app.get(f'/api/compras/compras/{cid}', headers=self.h_inv).status_code, 404)
+            self.assertEqual(self.app.get(f'/api/compras/compras/{cid}', headers=self.h_reg).status_code, 200)
 
     def test_no_edita_compras(self):
         r = self.app.post('/api/compras/compras/actualizar', headers=self.h_inv,
                           json={'id': self.normal, 'notas': 'x'})
         self.assertEqual(r.status_code, 404)
+        r = self.app.post('/api/compras/compras/editar', headers=self.h_inv,
+                          json={'id': self.normal, 'cabecera': {'total': 5}, 'items': []})
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(compras.obtener_compra(self.normal)['total'], 1000)
 
-    def test_la_foto_solo_de_las_por_detallar(self):
+    def test_la_foto_solo_de_lo_que_ve(self):
         Path(compras.FOTOS_DIR).mkdir(parents=True, exist_ok=True)
-        for nombre, cid in (('normal.jpg', self.normal), ('pend.jpg', self.pendiente)):
+        for nombre, cid in (('normal.jpg', self.normal), ('liq.jpg', self.sueldo),
+                            ('hon.jpg', self.honorario)):
             (Path(compras.FOTOS_DIR) / nombre).write_bytes(b'x')
             con = compras._conn()
             con.execute('UPDATE compras SET foto_path=? WHERE id=?', (nombre, cid))
             con.commit(); con.close()
-        self.assertEqual(self.app.get('/api/compras/foto/normal.jpg', headers=self.h_inv).status_code, 404)
-        self.assertEqual(self.app.get('/api/compras/foto/pend.jpg', headers=self.h_inv).status_code, 200)
+        self.assertEqual(self.app.get('/api/compras/foto/normal.jpg', headers=self.h_inv).status_code, 200)
+        self.assertEqual(self.app.get('/api/compras/foto/liq.jpg', headers=self.h_inv).status_code, 404)
+        self.assertEqual(self.app.get('/api/compras/foto/hon.jpg', headers=self.h_inv).status_code, 404)
+        self.assertEqual(self.app.get('/api/compras/foto/liq.jpg', headers=self.h_reg).status_code, 200)
 
     def test_sigue_detallando_y_registrando_compras(self):
         r = self.app.post('/api/compras/compras/detallar', headers=self.h_inv, json={

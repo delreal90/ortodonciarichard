@@ -73,11 +73,14 @@ FOTOS_DIR = Path(os.environ.get('COMPRAS_FOTOS_DIR', _BASE_DIR / 'compras_fotos'
 # Inventario en Compras y solo "personal" en Tareas, o no tener Compras y administrar Tareas.
 ROLES = ('admin', 'registro', 'inventario', 'solicitante', 'lectura', 'escaner', 'equipo')
 CAPS = {
-    'admin':       {'escanear', 'stock', 'compras_ver', 'historial', 'recurrentes', 'reportes',
-                    'solicitar', 'registrar', 'admin'},
-    'registro':    {'escanear', 'stock', 'compras_ver', 'historial', 'recurrentes', 'reportes',
-                    'solicitar', 'registrar'},
-    'inventario':  {'escanear', 'stock', 'compras_ver', 'solicitar', 'registrar', 'solo_operacion'},
+    'admin':       {'escanear', 'stock', 'compras_ver', 'historial', 'editar_compras',
+                    'recurrentes', 'reportes', 'solicitar', 'registrar', 'admin'},
+    'registro':    {'escanear', 'stock', 'compras_ver', 'historial', 'editar_compras',
+                    'recurrentes', 'reportes', 'solicitar', 'registrar'},
+    # Inventario ve el Historial SOLO de lo operativo (`solo_operacion` lo filtra en el
+    # servidor: nada de sueldos, PreviRed, SII ni proveedores 🔒) y no edita compras.
+    'inventario':  {'escanear', 'stock', 'compras_ver', 'historial', 'solicitar', 'registrar',
+                    'solo_operacion'},
     'solicitante': {'escanear', 'stock', 'compras_ver', 'historial', 'solicitar'},
     'lectura':     {'stock', 'compras_ver', 'historial', 'reportes'},
     'escaner':     {'escanear'},
