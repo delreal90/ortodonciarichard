@@ -7070,6 +7070,13 @@ def _casos_filtros():
         'hasta': (a.get('hasta') or '').strip()[:10],
         'solo_confiables': a.get('solo_confiables') == '1',
         'solo_terminados': a.get('solo_terminados') == '1',
+        'esqueletal': (a.get('esqueletal') or '').strip().upper(),
+        'biotipo': (a.get('biotipo') or '').strip().lower(),
+        'clase_molar': (a.get('clase_molar') or '').strip().upper(),
+        'clase_canina': (a.get('clase_canina') or '').strip().upper(),
+        'lados': 'alguno' if a.get('lados') == 'alguno' else 'ambos',
+        'con_estudio': a.get('con_estudio') == '1',
+        'texto': (a.get('texto') or '').strip()[:120],
     }
 
 
@@ -7103,6 +7110,52 @@ def casos_motivos_sin_clasificar():
         return jsonify({'ok': False, 'error': 'No autorizado'}), 403
     import casos
     return jsonify({'ok': True, 'motivos': casos.motivos_sin_clasificar()})
+
+
+# ── ESTUDIOS DE ORTODONCIA (estudios.py) ──────────────────────────────────────
+# La extension F2 lee la ficha de Ortodoncia de DentiDesk con la sesion del
+# navegador (el login tiene captcha) y la manda aca. Dato clinico -> ADMIN_TOKEN.
+
+@app.route('/api/estudios/pendientes', methods=['GET'])
+def estudios_pendientes():
+    """Que pacientes leer ahora. {pendientes: [{rut, id_paciente, id_ficha_medica}]}"""
+    if not _check_admin_token():
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    import estudios
+    try:
+        limite = int(request.args.get('limite') or 25)
+    except ValueError:
+        limite = 25
+    return jsonify({'ok': True, **estudios.pendientes(limite)})
+
+
+@app.route('/api/estudios/lote', methods=['POST'])
+def estudios_lote():
+    """{pacientes: [{rut, id_paciente, id_ficha_medica, estudios: [campos]}]}"""
+    if not _check_admin_token():
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    import estudios
+    lote = (request.json or {}).get('pacientes')
+    if not isinstance(lote, list):
+        return jsonify({'ok': False, 'error': 'falta pacientes'}), 400
+    try:
+        return jsonify({'ok': True, **estudios.recibir_lote(lote)})
+    except Exception as e:
+        log.warning('[estudios] lote fallo: %r', e)
+        return jsonify({'ok': False, 'error': 'no se pudo guardar el lote'}), 500
+
+
+@app.route('/api/estudios/estado', methods=['GET'])
+def estudios_estado():
+    if not _check_admin_token():
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    import estudios
+    st = estudios.estado()
+    try:
+        st['faltan'] = estudios.pendientes(1)['faltan']
+    except Exception as e:
+        log.warning('[estudios] pendientes fallo: %r', e)
+    return jsonify({'ok': True, **st})
 
 
 @app.route('/api/clinico/export.csv', methods=['GET'])

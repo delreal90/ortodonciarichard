@@ -5151,6 +5151,45 @@ sitio). Pruebas: `test_casos.py` (20).
 **Límites:** el ~17 % de las citas no trae motivo (un aparato instalado ahí no se ve); el
 inicio de los que empezaron antes de 2021 no se conoce; sin evoluciones (fase 2).
 
+### Estudios de ortodoncia de DentiDesk (`admin/estudios.py`, 2026-12-10)
+
+La ficha **Examen odontológico → Ortodoncia** (5 pestañas: examen clínico, estudio
+radiográfico con 21 medidas cefalométricas T1/T2, análisis de modelos, problemas, resumen y
+plan) se lee con dos consultas internas de DentiDesk, verificadas en vivo (~80 ms c/u):
+`ajax/ajaxFichaEspecial.php?accion=get_historial_ortodoncia&id_ficha_medica=F` →
+`[{id_ortodoncia, fecha_creacion_ortodoncia}]` y `accion=get_ortodoncia&id_ortodoncia=O&
+id_ficha_medica=F` → 165 campos en MAYÚSCULAS. Un paciente puede tener varios estudios.
+⚠️ **`id_ficha_medica` NO es el id de paciente**: solo aparece en `ficha.php` (~940 KB,
+medio segundo; `0` = paciente sin ficha médica). El backend lo recuerda.
+
+**Quién lee:** la extensión F2 (`tickEstudiosOrto` en `content.js`), con la sesión del
+navegador — el login tiene captcha. Pide a `GET /api/estudios/pendientes` (nunca revisados
+primero, por su cita de estudio/inicio más reciente; después los que tuvieron una cita de
+estudio o inicio desde la última revisión, o hace >180 días) y manda lotes de 20 a
+`POST /api/estudios/lote`. Hasta 200 pacientes por día y navegador. La lista de estudios
+de cada paciente llega COMPLETA (lo que ya no está en DentiDesk se borra), así que un
+paciente que falló a medias NO se manda. Solo lee: nunca escribe en DentiDesk.
+
+**Dónde vive:** tablas `estudios_orto` (crudo + columnas interpretadas) y
+`estudios_pacientes` en `clinica.db`, **fuera de `TABLAS_PROYECTADAS`** (no se reconstruyen
+sin volver a leer DentiDesk). Excepción a la regla 2 a propósito: decenas de MB en un JSON
+que se parsea entero en cada guardado no caben en los 512 MB de Render.
+
+**Interpretación (decisiones del Dr. Alberto):** una clase de Angle con dos valores,
+`"I --- II 1/2"`, es **OC --- RC**; para clasificar manda la **RC**. En muchos estudios las
+listas (tipo esqueletal, biotipo, clases) quedan sin elegir y **manda el texto** del
+diagnóstico: entonces se extraen de ahí ("Clase II esqueletal", "dólicofacial", "Clase
+molar: I") y cada dato guarda su origen (`lista` | `texto`). Códigos de DentiDesk:
+esqueletal 1=I, 2=II mandíbula, 3=II maxilar, 4=III mandíbula, 5=III maxilar; biotipo
+1=meso, 2=braqui, 3=dólico; 0 = sin elegir.
+
+**En el buscador:** a cada tratamiento se le une el último estudio hecho antes del inicio
+(o hasta 60 días después; no más de 3 años antes). Filtros nuevos: tipo esqueletal,
+biotipo, clase molar/canina por lado (ambos o alguno), "solo con estudio" y palabras en
+diagnóstico/plan/aparatos. La línea de tiempo muestra cada estudio. Un lote nuevo invalida
+la proyección de casos, así la siguiente búsqueda ya lo incluye. `GET /api/estudios/estado`
+da el avance. Pruebas: `test_estudios.py` (16). ⚠️ Dato clínico: nunca al log ni al repo.
+
 ---
 
 ## WhatsApp MCP — Configuración

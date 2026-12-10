@@ -65,6 +65,7 @@ SUITES = [
     ('respaldos',    'test_vigilante_respaldos.py', 'vigilante de respaldos: avisa a los 4 dias, no todos los dias'),
     ('bajas',        'test_bajas.py',        'darse de baja: lista general, enlace del correo, BAJA por WhatsApp y evidencia de aceptacion'),
     ('casos',       'test_casos.py',        'buscador de casos tratados: tratamientos armados desde la agenda, duraciones honestas'),
+    ('estudios',    'test_estudios.py',     'estudios de ortodoncia de DentiDesk: OC --- RC, el texto cuando la lista esta vacia'),
     ('rendimiento', 'test_rendimiento_agenda.py', 'agenda online: citas-futuras con cache, /api/salud, lentas y marcas de KPIs'),
 ]
 

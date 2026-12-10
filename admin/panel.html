@@ -653,12 +653,32 @@
           <label>Inicio desde<br><input id="tr-desde" type="date"></label>
           <label>hasta<br><input id="tr-hasta" type="date"></label>
         </div>
+        <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;font-size:.85rem">
+          <span style="color:#4A5568;width:100%">Del estudio de ortodoncia (ficha de DentiDesk):</span>
+          <label>Tipo esqueletal<br><select id="tr-esq"><option value="">Todos</option>
+            <option value="I">Clase I</option><option value="II">Clase II</option>
+            <option value="III">Clase III</option></select></label>
+          <label>Biotipo<br><select id="tr-bio"><option value="">Todos</option>
+            <option value="dolicofacial">Dolicofacial</option><option value="mesofacial">Mesofacial</option>
+            <option value="braquifacial">Braquifacial</option></select></label>
+          <label>Clase molar<br><select id="tr-cmolar"><option value="">Todas</option>
+            <option value="I">I</option><option value="II">II</option><option value="III">III</option></select></label>
+          <label>Clase canina<br><select id="tr-ccanina"><option value="">Todas</option>
+            <option value="I">I</option><option value="II">II</option><option value="III">III</option></select></label>
+          <label>Lados<br><select id="tr-lados"><option value="ambos">Ambos lados</option>
+            <option value="alguno">Algún lado</option></select></label>
+          <label style="flex:1;min-width:220px">Palabras en diagnóstico o plan<br>
+            <input id="tr-texto" placeholder="ej: distalizar plano extracciones"
+                   style="width:100%;padding:5px"></label>
+        </div>
+        <div id="tr-estudios-estado" style="margin-top:6px;font-size:.76rem;color:#718096"></div>
         <div style="margin-top:12px;font-size:.85rem">
           <div style="margin-bottom:6px;color:#4A5568">Aparatos usados (el tratamiento debe tener <strong>todos</strong> los marcados):</div>
           <div id="tr-familias" style="display:flex;flex-wrap:wrap;gap:6px 16px"></div>
         </div>
         <div style="margin-top:12px;display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:.85rem">
           <label><input type="checkbox" id="tr-confiables"> Solo con inicio conocido (desde feb-2021)</label>
+          <label><input type="checkbox" id="tr-con-estudio"> Solo con estudio leído</label>
           <button class="btn btn-primary" onclick="tratadosBuscar(0)">Buscar</button>
         </div>
       </div>
@@ -2605,6 +2625,10 @@ function _trFiltros() {
   const fam = [...document.querySelectorAll('.tr-fam')].filter(c => c.checked).map(c => c.value);
   if (fam.length) p.set('familias', fam.join(','));
   if (document.getElementById('tr-confiables').checked) p.set('solo_confiables', '1');
+  if (document.getElementById('tr-con-estudio').checked) p.set('con_estudio', '1');
+  set('esqueletal', 'tr-esq'); set('biotipo', 'tr-bio'); set('clase_molar', 'tr-cmolar');
+  set('clase_canina', 'tr-ccanina'); set('texto', 'tr-texto');
+  if (p.get('clase_molar') || p.get('clase_canina')) set('lados', 'tr-lados');
   return p;
 }
 
@@ -2627,7 +2651,7 @@ async function tratadosBuscar(offset) {
     const d = await _trFetch('/api/casos/buscar?' + p.toString());
     if (!d.ok) throw new Error(d.error || 'Error');
     _trPintarFamilias(d.familias);
-    if (!TR_OFFSET) res.innerHTML = _trResumenHtml(d.resumen);
+    if (!TR_OFFSET) { res.innerHTML = _trResumenHtml(d.resumen); tratadosEstudiosEstado(); }
     _trPintarLista(d);
   } catch (e) {
     res.innerHTML = `<span style="color:#c53030">${_esc(e.message)}</span>`;
@@ -2651,6 +2675,7 @@ function _trResumenHtml(r) {
       ${r.controles_promedio != null ? tile('Controles', r.controles_promedio, 'promedio por tratamiento terminado') : ''}
       ${r.urgencias_promedio != null ? tile('Urgencias', r.urgencias_promedio, 'aparato suelto/roto, promedio') : ''}
       ${r.edad_mediana != null ? tile('Edad al inicio', r.edad_mediana, 'mediana, años') : ''}
+      ${tile('Con estudio', r.con_estudio ?? 0, 'ficha de ortodoncia unida')}
     </div>
     <div style="font-size:.8rem;color:#4A5568">${est}</div>
     <div style="font-size:.76rem;color:#718096;margin-top:6px">La duración se calcula solo con
@@ -2678,13 +2703,16 @@ function _trPintarLista(d) {
       <td>${x.edad_inicio != null ? _esc(x.edad_inicio) : '—'}</td>
       <td>${_esc(TR_FASE[x.fase] || x.fase)}</td>
       <td>${fam(x.familias)}</td>
+      <td style="font-size:.76rem">${x.id_estudio ? _esc([x.esqueletal && 'Esq. ' + x.esqueletal,
+          x.biotipo, (x.molar_der || x.molar_izq) && `Molar ${x.molar_der || '?'}/${x.molar_izq || '?'}`]
+          .filter(Boolean).join(' · ') || 'estudio') : '—'}</td>
       <td>${_esc(TR_ESTADO[x.estado] || x.estado)}${x.inicio_confiable ? '' :
           '<br><span style="color:#d69e2e;font-size:.75rem">inicio antes de la base</span>'}</td>
     </tr>`).join('');
   const html = `<table style="width:100%;font-size:.82rem;border-collapse:collapse">
       <thead><tr style="text-align:left;color:#4A5568">
       <th>Paciente</th><th>Doctor</th><th>Inicio</th><th>Fin</th><th>Meses</th><th>Edad</th>
-      <th>Fase</th><th>Aparatos</th><th>Situación</th></tr></thead><tbody>${filas}</tbody></table>`;
+      <th>Fase</th><th>Aparatos</th><th>Estudio</th><th>Situación</th></tr></thead><tbody>${filas}</tbody></table>`;
   if (TR_OFFSET) el.querySelector('tbody').insertAdjacentHTML('beforeend', filas);
   else el.innerHTML = html;
   el.querySelectorAll('a.tr-ver').forEach(a => a.onclick = (ev) => {
@@ -2719,7 +2747,21 @@ async function tratadosPaciente(rut) {
         <td style="color:${color[c.tipo] || 'inherit'}">${_esc(c.tipo)}${c.familia ? ' · ' + _esc(c.familia) : ''}</td>
         <td>${_esc(c.estado)}</td></tr>`;
     }).join('');
-    el.innerHTML = `<p style="font-size:.85rem;margin-bottom:8px">Tratamientos que armó el sistema:</p>
+    const orig = o => o === 'texto' ? ' <span style="color:#d69e2e">(del texto)</span>' : '';
+    const ests = (d.estudios || []).map(s => `<div style="border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;margin-bottom:8px">
+        <strong>Estudio ${_esc(_fechaCorta(s.fecha))}</strong> ·
+        Esqueletal ${_esc(s.esqueletal_det || s.esqueletal || '—')}${orig(s.esqueletal_origen)} ·
+        ${_esc(s.biotipo || 'biotipo —')}${orig(s.biotipo_origen)} ·
+        Molar ${_esc(s.molar_der || '?')}/${_esc(s.molar_izq || '?')} ·
+        Canina ${_esc(s.canina_der || '?')}/${_esc(s.canina_izq || '?')}${orig(s.clases_origen)}
+        ${s.anb != null ? ' · ANB ' + _esc(s.anb) : ''}
+        <div style="white-space:pre-wrap;margin-top:6px;color:#2d3748">${_esc(s.diagnostico)}</div>
+        ${s.plan ? `<div style="white-space:pre-wrap;margin-top:6px"><em>Plan:</em> ${_esc(s.plan)}</div>` : ''}
+        ${s.aparatos ? `<div style="margin-top:4px"><em>Aparatos:</em> ${_esc(s.aparatos)}</div>` : ''}
+      </div>`).join('');
+    el.innerHTML = (ests ? `<p style="font-size:.85rem;margin-bottom:8px">Estudios de ortodoncia
+        (clase molar/canina: derecha/izquierda, en RC si está):</p>${ests}` : '')
+      + `<p style="font-size:.85rem;margin-bottom:8px">Tratamientos que armó el sistema:</p>
       <ul style="font-size:.83rem;margin:0 0 12px 18px">${eps || '<li>ninguno</li>'}</ul>
       <div style="max-height:420px;overflow:auto"><table style="width:100%;font-size:.8rem;border-collapse:collapse">
       <thead><tr style="text-align:left;color:#4A5568"><th>Fecha</th><th>Doctor</th><th>Motivo</th>
@@ -2728,6 +2770,17 @@ async function tratadosPaciente(rut) {
   } catch (e) {
     el.innerHTML = `<span style="color:#c53030">${_esc(e.message)}</span>`;
   }
+}
+
+async function tratadosEstudiosEstado() {
+  const el = document.getElementById('tr-estudios-estado');
+  try {
+    const d = await _trFetch('/api/estudios/estado');
+    if (!d.ok) return;
+    el.textContent = `Estudios leídos de DentiDesk: ${d.estudios} de ${d.con_estudio} pacientes `
+      + `(revisados ${d.pacientes_revisados}; faltan ${d.faltan ?? '—'}). Los lee de a poco la `
+      + `extensión F2 en los PC con DentiDesk abierto.`;
+  } catch (e) { el.textContent = ''; }
 }
 
 async function tratadosMotivos() {

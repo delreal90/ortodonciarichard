@@ -36,6 +36,7 @@ import basedatos
 import fechas
 import kpi
 from control_dental import _normalizar
+from texto import sin_tildes
 
 log = logging.getLogger(__name__)
 
@@ -367,7 +368,15 @@ CREATE TABLE IF NOT EXISTS episodios (
     n_citas          INTEGER,
     n_controles      INTEGER,
     n_urgencias      INTEGER,
-    inicio_confiable INTEGER
+    inicio_confiable INTEGER,
+    id_estudio       TEXT,               -- estudio de ortodoncia unido (estudios.py)
+    esqueletal       TEXT,
+    biotipo          TEXT,
+    molar_der        TEXT,
+    molar_izq        TEXT,
+    canina_der       TEXT,
+    canina_izq       TEXT,
+    anb              REAL
 );
 CREATE TABLE IF NOT EXISTS episodio_aparatos (
     episodio_id TEXT NOT NULL,
@@ -384,13 +393,28 @@ CREATE INDEX IF NOT EXISTS ix_epa_fam    ON episodio_aparatos(familia);
 """
 _COLS = ('id', 'rut', 'orden', 'tipo', 'fase', 'doctor', 'inicio', 'fin', 'ultima_cita',
          'estado', 'meses', 'edad_inicio', 'sexo', 'familias', 'n_citas',
-         'n_controles', 'n_urgencias', 'inicio_confiable')
+         'n_controles', 'n_urgencias', 'inicio_confiable', 'id_estudio', 'esqueletal',
+         'biotipo', 'molar_der', 'molar_izq', 'canina_der', 'canina_izq', 'anb')
+_COLS_ESTUDIO = ('id_estudio', 'esqueletal', 'biotipo', 'molar_der', 'molar_izq',
+                 'canina_der', 'canina_izq', 'anb')
+
+# Un estudio se une al tratamiento si es el último hecho antes del inicio, o hasta
+# 60 días después (a veces se ingresa al explicar el plan, con el aparato ya puesto),
+# y no tiene más de 3 años de antigüedad respecto del inicio.
+_ESTUDIO_DESPUES_DIAS = 60
+_ESTUDIO_ANTES_DIAS = 3 * 365
 
 
 def init_db():
     con = basedatos.conectar()
     try:
         con.executescript(_TABLAS)
+        # La tabla nacio sin las columnas del estudio (2026-12-10): se agregan.
+        cols = {r[1] for r in con.execute('PRAGMA table_info(episodios)')}
+        for c in _COLS_ESTUDIO:
+            if c not in cols:
+                con.execute('ALTER TABLE episodios ADD COLUMN %s %s'
+                            % (c, 'REAL' if c == 'anb' else 'TEXT'))
         con.executescript(_INDICES)
         con.commit()
     finally:
@@ -422,6 +446,13 @@ def proyectar(hoy=None):
         por_rut.setdefault(r[0], []).append(
             {'fecha': r[1], 'hora': r[2], 'motivo': r[3], 'categoria': r[4], 'doctor': r[5]})
 
+    try:
+        import estudios as _est
+        est_por_rut = _est.todos_por_rut()
+    except Exception as e:
+        log.warning('[casos] no se pudieron leer los estudios: %r', e)
+        est_por_rut = {}
+
     eps, aps = [], []
     for rut, citas in por_rut.items():
         nac, sexo = pac.get(rut, (None, None))
@@ -431,7 +462,8 @@ def proyectar(hoy=None):
                         e['inicio'], e['fin'], e['ultima'], e['estado'], e['meses'],
                         _edad(nac, e['inicio']), sexo or '',
                         json.dumps(e['familias']), e['n_citas'], e['n_controles'],
-                        e['n_urgencias'], 1 if e['inicio_confiable'] else 0))
+                        e['n_urgencias'], 1 if e['inicio_confiable'] else 0)
+                       + _estudio_de(est_por_rut.get(rut), e['inicio']))
             for a in e['aparatos']:
                 aps.append((eid, a['familia'], a['motivo'], a['fecha']))
 
@@ -454,6 +486,24 @@ def proyectar(hoy=None):
     finally:
         con.close()
     return {'ok': True, 'episodios': len(eps), 'pacientes': len(por_rut)}
+
+
+def _estudio_de(lista, inicio):
+    """Las columnas del estudio que corresponde a un tratamiento que empieza en
+    `inicio`, o vacías."""
+    vacio = ('', '', '', '', '', '', '', None)
+    if not lista:
+        return vacio
+    tope = (_d(inicio) + timedelta(days=_ESTUDIO_DESPUES_DIAS)).isoformat()
+    piso = (_d(inicio) - timedelta(days=_ESTUDIO_ANTES_DIAS)).isoformat()
+    elegido = None
+    for x in lista:                      # vienen ordenados por fecha
+        if piso <= x['fecha'] <= tope:
+            elegido = x
+    if not elegido:
+        return vacio
+    return (elegido['id'], elegido['esqueletal'], elegido['biotipo'], elegido['molar_der'],
+            elegido['molar_izq'], elegido['canina_der'], elegido['canina_izq'], elegido['anb'])
 
 
 def proyectar_si_hace_falta(max_horas=6):
@@ -505,6 +555,7 @@ def _resumen(filas):
         'n_duracion': len(dur),
         'sin_edad': len(filas) - len(edades),
         'inicio_no_confiable': sum(1 for f in filas if not f['inicio_confiable']),
+        'con_estudio': sum(1 for f in filas if f.get('id_estudio')),
         'min_casos': MIN_CASOS,
     }
     if len(dur) >= MIN_CASOS:
@@ -544,6 +595,22 @@ def buscar(filtros=None, limite=200, offset=0):
         where.append('e.inicio_confiable = 1')
     if f.get('solo_terminados'):
         where.append("e.estado IN ('terminado','fase_terminada')")
+    for campo in ('esqueletal', 'biotipo'):
+        if f.get(campo):
+            where.append('e.%s = ?' % campo); args.append(f[campo])
+    for sitio in ('molar', 'canina'):
+        cl = f.get('clase_' + sitio)
+        if cl in ('I', 'II', 'III'):
+            op = 'OR' if f.get('lados') == 'alguno' else 'AND'
+            where.append('(e.{s}_der = ? {op} e.{s}_izq = ?)'.format(s=sitio, op=op))
+            args += [cl, cl]
+    if f.get('con_estudio'):
+        where.append("e.id_estudio != ''")
+    palabras = [p for p in sin_tildes(f.get('texto') or '').lower().split() if len(p) >= 3][:5]
+    for p in palabras:
+        where.append('EXISTS (SELECT 1 FROM estudios_orto x WHERE x.id_ortodoncia = '
+                     'e.id_estudio AND x.texto LIKE ?)')
+        args.append('%' + p.replace('%', '').replace('_', '') + '%')
     for fam in f.get('familias') or []:
         if fam in FAMILIAS:
             where.append('EXISTS (SELECT 1 FROM episodio_aparatos a '
@@ -602,7 +669,13 @@ def linea_tiempo(rut):
         salida.append({'fecha': c[0], 'hora': (c[1] or '')[:5], 'motivo': c[2] or '',
                        'doctor': c[4] or '', 'estado': c[5] or '',
                        'tipo': tipo, 'familia': fam or ''})
-    return {'ok': True, 'rut': rut, 'citas': salida, 'episodios': eps}
+    try:
+        import estudios as _est
+        ests = _est.de_paciente(rut)
+    except Exception as e:
+        log.warning('[casos] estudios del paciente: %r', e)
+        ests = []
+    return {'ok': True, 'rut': rut, 'citas': salida, 'episodios': eps, 'estudios': ests}
 
 
 def motivos_sin_clasificar(limite=40):
