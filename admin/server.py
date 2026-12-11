@@ -7725,6 +7725,81 @@ def compras_usuarios_eliminar():
 
 # ── Categorías ─────────────────────────────────────────────────────────────────
 
+# ── TELE DE LA SALA DE ESPERA (sala_espera.py) ────────────────────────────────
+# Los videos NO pasan por aca (viven en Drive y en el mini PC de la tele): este
+# servidor solo guarda los mensajes de la franja, la configuracion y el ultimo
+# latido de la tele. Por que /pantalla y /latido son publicas: ver sala_espera.py.
+
+import sala_espera as _sala
+
+
+def _sala_resp(fn):
+    try:
+        return jsonify({'ok': True, **(fn() or {})})
+    except _sala.ErrorSala as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+
+
+@app.route('/api/sala/pantalla', methods=['GET'])
+@rate_limit('30 per minute')
+def sala_pantalla():
+    return jsonify({'ok': True, **_sala.pantalla()})
+
+
+@app.route('/api/sala/latido', methods=['POST'])
+@rate_limit('10 per minute')
+def sala_latido():
+    return jsonify(_sala.registrar_latido(request.get_json(silent=True)))
+
+
+@app.route('/api/sala/admin', methods=['GET'])
+def sala_admin():
+    if not _check_admin_token():
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    return jsonify({'ok': True, **_sala.admin()})
+
+
+@app.route('/api/sala/mensaje', methods=['POST'])
+def sala_mensaje():
+    if not _check_admin_token():
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    d = request.get_json(silent=True) or {}
+    return _sala_resp(lambda: {'mensaje': _sala.guardar_mensaje(
+        d.get('texto'), d.get('desde'), d.get('hasta'), d.get('activo', True), d.get('id'))})
+
+
+@app.route('/api/sala/mensaje/borrar', methods=['POST'])
+def sala_mensaje_borrar():
+    if not _check_admin_token():
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    d = request.get_json(silent=True) or {}
+    return _sala_resp(lambda: _sala.borrar_mensaje(d.get('id')))
+
+
+@app.route('/api/sala/mensaje/mover', methods=['POST'])
+def sala_mensaje_mover():
+    if not _check_admin_token():
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    d = request.get_json(silent=True) or {}
+    return _sala_resp(lambda: _sala.mover_mensaje(d.get('id'), 1 if str(d.get('direccion')) in ('1', '+1') else -1))
+
+
+@app.route('/api/sala/config', methods=['POST'])
+def sala_config():
+    if not _check_admin_token():
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    d = request.get_json(silent=True) or {}
+    return _sala_resp(lambda: {'config': _sala.guardar_config(d)})
+
+
+@app.route('/api/sala/video/pausar', methods=['POST'])
+def sala_video_pausar():
+    if not _check_admin_token():
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    d = request.get_json(silent=True) or {}
+    return _sala_resp(lambda: _sala.pausar_video(d.get('ruta'), bool(d.get('pausado', True))))
+
+
 # ── TAREAS PARA TIEMPOS MUERTOS (tareas.py) ────────────────────────────────────
 # La bolsa vive en la app de Compras: mismo login y mismo celular de cada persona.
 # Lo que cada una ve lo decide su PUESTO (usuarios.puesto), no su rol.

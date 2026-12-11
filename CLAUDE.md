@@ -5192,6 +5192,39 @@ da el avance. Pruebas: `test_estudios.py` (16). ⚠️ Dato clínico: nunca al l
 
 ---
 
+## Tele de la sala de espera (`admin/sala_espera.py`, 2026-12-11)
+
+La tele de la sala de espera muestra videos arriba (humor sin sonido, con un educativo de
+la AAO cada N) y una franja abajo con mensajes rotativos, la hora y 2 QR (reseña Google y
+agendar online). Pestaña **📺 Sala de espera** del panel.
+
+**Dos mitades, a propósito en lugares distintos:**
+- **Videos: NO pasan por Render.** Viven en Google Drive de `recepcion@` (carpeta `Sala de
+  espera` en Mi unidad, subcarpetas `Humor` y `Educativos`). El mini PC de la tele los
+  copia cada 15 min con rclone (solo lectura) y los reproduce desde su disco. Por qué:
+  Render cobra por GB y gastaría ancho de banda todo el día; leer de Drive directo falla
+  con archivos grandes; y sin internet la tele sigue andando. Los videos AAO son material
+  licenciado a socios: **nunca a este repo (es público)**.
+- **Mensajes, ajustes y videos pausados: acá**, en `sala_espera.json` (jsonstore, disco
+  persistente, gitignored; `backup.py` lo toma solo por el patrón `*.json`).
+
+**Rutas:** `/api/sala/admin`, `/mensaje`, `/mensaje/borrar`, `/mensaje/mover`, `/config`,
+`/video/pausar` con ADMIN_TOKEN. **`/api/sala/pantalla` y `/api/sala/latido` son públicas**
+(declaradas en `test_seguridad.PUBLICAS`): la primera devuelve solo lo que se ve en una
+tele pública; la segunda guarda nombres de archivo saneados (solo `Humor/` o
+`Educativos/`, extensión de video, sin `..`, con tope). Así el mini PC no carga secretos.
+
+**Sin adaptador en `clinico.ADAPTADORES`** (regla 9): no toca pacientes, no hay nada que cruzar.
+
+**Mensajes:** con `desde`/`hasta` opcionales (inclusive, hora Chile) y encendido/apagado.
+Los 5 iniciales se siembran **y se guardan** la primera vez (si solo se devolvieran, cada
+lectura inventaba ids nuevos y no se podían borrar: lo pilló `test_sala_espera`).
+
+**El mini PC:** código en `Claude Code Playground/sala-espera-tv/` (fuera de este repo;
+leer su `LEEME.md`). `servidor_tv.py` (solo biblioteca estándar, Python embebido) sirve
+la pantalla en `127.0.0.1:8797`, guarda la última copia de `/pantalla` y manda el latido
+cada 5 min; Edge en modo kiosco la muestra.
+
 ## WhatsApp MCP — Configuración
 
 El MCP de WhatsApp está **instalado y funcionando**. Permite a Claude leer y enviar mensajes de WhatsApp.

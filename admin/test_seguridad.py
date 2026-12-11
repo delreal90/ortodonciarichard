@@ -209,6 +209,8 @@ class TestCoberturaDeAuth(unittest.TestCase):
         '/api/psq/enviar':                      'cuestionario de sueño: el paciente lo envía sin sesión (rate limit 10/min)',
         '/api/tamizaje/datos':                  'cuestionario de sueño del informe: lo abre el paciente escaneando el QR, sin sesión. La llave es un token firmado que vence en 2 h (rate limit 30/min)',
         '/api/tamizaje/enviar':                 'el paciente responde ese cuestionario desde su teléfono; mismo token firmado y con vencimiento (rate limit 10/min)',
+        '/api/sala/pantalla':                   'tele de la sala de espera: devuelve solo lo que se ve en esa tele publica (mensajes de la clinica y 2 QR del sitio), ningun dato de pacientes; asi el mini PC no carga un secreto (rate limit 30/min)',
+        '/api/sala/latido':                     'el mini PC de la tele avisa que esta vivo y que videos tiene; se guardan solo nombres de archivo saneados y con tope, lo peor es una lista falsa en el panel (rate limit 10/min)',
         '/api/compras/login':                   'la puerta de entrada de Compras',
         '/api/compras/logout':                  'cierra la sesion de Compras',
         '/api/compras/me':                      'lee el X-Compras-Token del header',

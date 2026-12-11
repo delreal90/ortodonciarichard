@@ -186,3 +186,7 @@ informes-seo/
 # Lista general de bajas de avisos (RUT de pacientes).
 admin/bajas_global.json
 admin/aceptaciones.json
+
+# Tele de la sala de espera: estado operativo (mensajes, ultimo latido). Vive en el
+# disco persistente de Render; no es privado, pero es estado de produccion, no codigo.
+admin/sala_espera.json

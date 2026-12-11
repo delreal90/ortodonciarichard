@@ -117,6 +117,7 @@
     <a onclick="show('suenio')" id="nav-suenio"><i class="fa fa-bed"></i> Tamizaje de sueño</a>
     <a onclick="show('informes')" id="nav-informes"><i class="fa fa-file-lines"></i> Informes</a>
     <a onclick="show('collages')" id="nav-collages"><i class="fa fa-images"></i> Collages</a>
+    <a onclick="show('sala')" id="nav-sala"><i class="fa fa-tv"></i> Sala de espera</a>
     <hr style="margin:16px 24px;border-color:#e2e8f0">
     <a onclick="show('publicar')" id="nav-publicar"><i class="fa fa-upload"></i> Publicar</a>
   </nav>
@@ -1546,6 +1547,91 @@
       </div>
     </div>
 
+    <!-- ── SALA DE ESPERA (tele) ───────────────────────── -->
+    <div class="section" id="sec-sala">
+      <h2>Tele de la sala de espera</h2>
+      <p class="desc">Arriba de la tele pasan los videos; abajo, una franja con estos mensajes
+        que van rotando. <strong>Los videos se agregan y se sacan en Google Drive</strong>, en la
+        carpeta <em>Sala de espera</em> (subcarpetas <em>Humor</em> y <em>Educativos</em>): la tele
+        los copia sola cada 15 minutos. Los cambios de acá aparecen en la tele en 2 minutos.</p>
+
+      <div class="card" style="margin-bottom:18px">
+        <h3 style="margin-bottom:12px">Conexión</h3>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+          <div style="flex:1;min-width:240px">
+            <label style="font-size:.82rem;color:#4A5568">Backend (producción)</label>
+            <input id="sala-url" value="https://ortodonciarichard.onrender.com"
+                   style="width:100%;padding:9px;border:1px solid #e2e8f0;border-radius:8px">
+          </div>
+          <div style="flex:1;min-width:200px">
+            <label style="font-size:.82rem;color:#4A5568">Admin token</label>
+            <input id="sala-token" type="password" placeholder="ADMIN_TOKEN"
+                   style="width:100%;padding:9px;border:1px solid #e2e8f0;border-radius:8px">
+          </div>
+          <button class="btn" onclick="loadSala()">Cargar</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:18px">
+        <h3 style="margin-bottom:4px">¿Está funcionando la tele?</h3>
+        <div id="sala-tele"><p style="font-size:.85rem;color:#718096">Sin cargar.</p></div>
+      </div>
+
+      <div class="card" style="margin-bottom:18px">
+        <h3 style="margin-bottom:4px">Mensajes de la franja</h3>
+        <p style="font-size:.82rem;color:#718096;margin-bottom:12px">
+          Se muestran en este orden, uno a la vez. Con fechas, el mensaje aparece y desaparece
+          solo (por ejemplo: "Cerramos el 24 y 31 de diciembre" del 20 al 31). Máximo 160 letras.</p>
+        <div style="background:#f7fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;margin-bottom:14px">
+          <input type="hidden" id="sala-msg-id">
+          <label for="sala-msg-texto" id="sala-msg-titulo">Mensaje nuevo</label>
+          <input type="text" id="sala-msg-texto" maxlength="160" placeholder="Ej: Cerramos el 24 y 31 de diciembre"
+                 oninput="document.getElementById('sala-msg-cuenta').textContent=this.value.length+'/160'">
+          <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+            <div><label style="font-size:.82rem">Desde (opcional)</label>
+              <input type="date" id="sala-msg-desde" style="padding:8px;border:1px solid #cbd5e0;border-radius:8px"></div>
+            <div><label style="font-size:.82rem">Hasta (opcional)</label>
+              <input type="date" id="sala-msg-hasta" style="padding:8px;border:1px solid #cbd5e0;border-radius:8px"></div>
+            <span id="sala-msg-cuenta" style="font-size:.8rem;color:#718096;margin-bottom:10px">0/160</span>
+            <div style="margin-left:auto;display:flex;gap:8px">
+              <button class="btn btn-sm" id="sala-msg-cancelar" style="display:none" onclick="salaLimpiarForm()">Cancelar</button>
+              <button class="btn btn-primary btn-sm" onclick="salaGuardarMensaje()">Guardar mensaje</button>
+            </div>
+          </div>
+        </div>
+        <div id="sala-mensajes"><p style="font-size:.85rem;color:#718096">Sin cargar.</p></div>
+      </div>
+
+      <div class="card" style="margin-bottom:18px">
+        <h3 style="margin-bottom:4px">Videos que tiene la tele</h3>
+        <p style="font-size:.82rem;color:#718096;margin-bottom:12px">
+          Para <strong>agregar o sacar</strong> un video, hazlo en Google Drive. Acá puedes
+          <strong>pausar</strong> uno para que no salga, sin borrarlo de Drive.</p>
+        <div id="sala-videos"><p style="font-size:.85rem;color:#718096">Sin cargar.</p></div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-bottom:12px">Ajustes</h3>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:4px 24px;font-size:.88rem">
+          <div><label>Un video educativo cada cuántos de humor</label>
+            <input type="number" id="sala-cfg-cada" min="0" max="20" style="width:90px;padding:8px;border:1px solid #cbd5e0;border-radius:8px">
+            <div style="font-size:.78rem;color:#718096;margin:4px 0 12px">0 = solo humor.</div></div>
+          <div><label>Segundos que dura cada mensaje</label>
+            <input type="number" id="sala-cfg-seg" min="5" max="60" style="width:90px;padding:8px;border:1px solid #cbd5e0;border-radius:8px;margin-bottom:12px"></div>
+          <label style="font-weight:400"><input type="checkbox" id="sala-cfg-hora"> Mostrar la hora</label>
+          <label style="font-weight:400"><input type="checkbox" id="sala-cfg-sonido"> Videos con sonido
+            <span style="font-size:.78rem;color:#718096">(recomendado: apagado)</span></label>
+          <label style="font-weight:400"><input type="checkbox" id="sala-cfg-qrres"> QR para dejar reseña en Google</label>
+          <label style="font-weight:400"><input type="checkbox" id="sala-cfg-qrage"> QR para agendar online</label>
+          <div><label style="font-size:.82rem">Enlace de reseñas</label>
+            <input type="text" id="sala-cfg-urlres"></div>
+          <div><label style="font-size:.82rem">Enlace para agendar</label>
+            <input type="text" id="sala-cfg-urlage"></div>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="salaGuardarConfig()">Guardar ajustes</button>
+      </div>
+    </div>
+
     <!-- ── PUBLICAR ─────────────────────────────────────── -->
     <div class="section" id="sec-publicar">
       <h2>Publicar en el sitio web</h2>
@@ -1783,6 +1869,198 @@ function imprimirInformePc(id) {
 // firmado terminan mostrando números distintos.
 // ────────────────────────────────────────────────────────────────
 let SUENIO = [];
+
+// ══════════════════════════════════════════════════════
+// SALA DE ESPERA (tele) — mensajes de la franja, ajustes y videos pausados.
+// Los videos viven en Drive y en el mini PC; acá solo se ven y se pausan.
+// ══════════════════════════════════════════════════════
+let SALA = null;
+const SALA_COLOR = {'en pantalla': '#2f855a', 'programado': '#2b6cb0', 'vencido': '#a0aec0', 'apagado': '#a0aec0'};
+
+function initSala() {
+  remotoInit('sala-url', 'sala-token', loadSala);
+}
+
+async function salaPost(ruta, body) {
+  try {
+    const r = await remotoFetch('sala-url', 'sala-token', ruta, { method: 'POST', body });
+    if (r.status === 403) { toast('Token incorrecto', false); return null; }
+    const d = await r.json();
+    if (!d.ok) { toast(d.error || 'No se pudo guardar', false); return null; }
+    return d;
+  } catch (e) {
+    toast('No se pudo conectar con el backend', false); return null;
+  }
+}
+
+async function loadSala() {
+  const el = document.getElementById('sala-mensajes');
+  el.innerHTML = '<p style="font-size:.85rem;color:#718096">Cargando…</p>';
+  try {
+    const r = await remotoFetch('sala-url', 'sala-token', '/api/sala/admin');
+    if (r.status === 403) {
+      el.innerHTML = '<p style="font-size:.85rem;color:#e53e3e">Token incorrecto.</p>'; return;
+    }
+    SALA = await r.json();
+    pintarSala();
+  } catch (e) {
+    el.innerHTML = '<p style="font-size:.85rem;color:#e53e3e">No se pudo conectar con el backend.</p>';
+  }
+}
+
+function _salaFecha(f) {
+  return f ? f.slice(8, 10) + '/' + f.slice(5, 7) : '';
+}
+
+function _salaHaceCuanto(visto) {
+  if (!visto) return null;
+  // 'visto' viene en hora de Chile sin zona; el panel corre en un PC de la clínica (misma hora).
+  const min = Math.round((Date.now() - new Date(visto.replace(' ', 'T')).getTime()) / 60000);
+  return isNaN(min) ? null : min;
+}
+
+function pintarSala() {
+  const d = SALA;
+  // ── Estado de la tele
+  const t = d.tele || {};
+  const min = _salaHaceCuanto(t.visto);
+  let html;
+  if (min === null) {
+    html = '<p style="font-size:.88rem;color:#718096">La tele todavía no se ha reportado nunca. ' +
+           'Aparece acá apenas el mini PC esté instalado y prendido.</p>';
+  } else if (min <= 10) {
+    html = `<p style="font-size:.9rem;color:#2f855a"><strong>● Funcionando.</strong> Se reportó hace ` +
+           `${min <= 1 ? 'un momento' : min + ' minutos'}.` +
+           (t.reproduciendo ? ` Está pasando <em>${_esc(t.reproduciendo)}</em>.` : '') + '</p>';
+  } else {
+    html = `<p style="font-size:.9rem;color:#c53030"><strong>● Sin noticias</strong> desde el ` +
+           `${_esc(t.visto.slice(8, 10) + '/' + t.visto.slice(5, 7) + ' ' + t.visto.slice(11, 16))}. ` +
+           `Puede estar apagada, o sin internet (en ese caso sigue mostrando lo último que tenía).</p>`;
+  }
+  if (t.ultima_copia) html += `<p style="font-size:.8rem;color:#718096">Última copia desde Drive: ${_esc(t.ultima_copia)}</p>`;
+  document.getElementById('sala-tele').innerHTML = html;
+
+  // ── Mensajes
+  const ms = d.mensajes || [];
+  document.getElementById('sala-mensajes').innerHTML = !ms.length
+    ? '<p style="font-size:.85rem;color:#718096">No hay mensajes: la franja solo muestra la hora y los QR.</p>'
+    : ms.map((m, i) => {
+        const fechas = (m.desde || m.hasta)
+          ? `<span style="font-size:.78rem;color:#4A5568">${m.desde ? 'desde ' + _salaFecha(m.desde) : ''}${m.desde && m.hasta ? ' ' : ''}${m.hasta ? 'hasta ' + _salaFecha(m.hasta) : ''}</span>` : '';
+        return `<div style="display:flex;gap:10px;align-items:center;padding:9px 4px;border-bottom:1px solid #f1f5f9">
+          <div style="display:flex;flex-direction:column;gap:2px">
+            <button class="btn btn-sm" style="padding:0 8px" title="Subir" ${i === 0 ? 'disabled' : ''} onclick="salaMover('${_esc(m.id)}',-1)">▲</button>
+            <button class="btn btn-sm" style="padding:0 8px" title="Bajar" ${i === ms.length - 1 ? 'disabled' : ''} onclick="salaMover('${_esc(m.id)}',1)">▼</button>
+          </div>
+          <div style="flex:1;${m.estado === 'en pantalla' ? '' : 'color:#a0aec0'}">
+            <div style="font-size:.9rem">${_esc(m.texto)}</div>
+            <div><span style="font-size:.75rem;font-weight:600;color:${SALA_COLOR[m.estado] || '#718096'}">${_esc(m.estado)}</span> ${fechas}</div>
+          </div>
+          <label style="font-weight:400;font-size:.82rem;margin:0;white-space:nowrap">
+            <input type="checkbox" ${m.activo ? 'checked' : ''} onchange="salaActivar('${_esc(m.id)}',this.checked)"> encendido</label>
+          <button class="btn btn-sm" onclick="salaEditar('${_esc(m.id)}')">Editar</button>
+          <button class="btn btn-danger btn-sm" onclick="salaBorrar('${_esc(m.id)}')">Borrar</button>
+        </div>`;
+      }).join('');
+
+  // ── Videos
+  const vs = (t.videos || []);
+  const grupos = { 'Humor': [], 'Educativos': [] };
+  vs.forEach(v => (grupos[v.ruta.split('/')[0]] || []).push(v));
+  document.getElementById('sala-videos').innerHTML = !vs.length
+    ? '<p style="font-size:.85rem;color:#718096">La tele no ha informado videos todavía.</p>'
+    : Object.entries(grupos).map(([g, lista]) => `<h4 style="margin:10px 0 6px;font-size:.88rem">${g} (${lista.length})</h4>` +
+        (lista.length ? lista.map(v => `<div style="display:flex;gap:10px;align-items:center;padding:5px 4px;border-bottom:1px solid #f1f5f9;font-size:.85rem">
+          <span style="flex:1;${v.pausado ? 'color:#a0aec0;text-decoration:line-through' : ''}">${_esc(v.ruta.split('/').slice(1).join('/'))}</span>
+          <span style="color:#718096;font-size:.78rem">${v.mb ? _esc(v.mb) + ' MB' : ''}</span>
+          <button class="btn btn-sm" onclick="salaPausar(${vs.indexOf(v)},${!v.pausado})">${v.pausado ? 'Volver a mostrar' : 'Pausar'}</button>
+        </div>`).join('') : '<p style="font-size:.8rem;color:#a0aec0">Ninguno.</p>')
+      ).join('');
+
+  // ── Ajustes
+  const c = d.config || {};
+  document.getElementById('sala-cfg-cada').value = c.cada_cuantos_humor;
+  document.getElementById('sala-cfg-seg').value = c.segundos_mensaje;
+  document.getElementById('sala-cfg-hora').checked = !!c.mostrar_hora;
+  document.getElementById('sala-cfg-sonido').checked = !!c.con_sonido;
+  document.getElementById('sala-cfg-qrres').checked = !!c.mostrar_qr_resena;
+  document.getElementById('sala-cfg-qrage').checked = !!c.mostrar_qr_agenda;
+  document.getElementById('sala-cfg-urlres').value = c.url_resena || '';
+  document.getElementById('sala-cfg-urlage').value = c.url_agenda || '';
+}
+
+function salaLimpiarForm() {
+  ['sala-msg-id', 'sala-msg-texto', 'sala-msg-desde', 'sala-msg-hasta'].forEach(id => document.getElementById(id).value = '');
+  document.getElementById('sala-msg-titulo').textContent = 'Mensaje nuevo';
+  document.getElementById('sala-msg-cancelar').style.display = 'none';
+  document.getElementById('sala-msg-cuenta').textContent = '0/160';
+}
+
+function salaEditar(id) {
+  const m = (SALA.mensajes || []).find(x => x.id === id);
+  if (!m) return;
+  document.getElementById('sala-msg-id').value = m.id;
+  document.getElementById('sala-msg-texto').value = m.texto;
+  document.getElementById('sala-msg-desde').value = m.desde || '';
+  document.getElementById('sala-msg-hasta').value = m.hasta || '';
+  document.getElementById('sala-msg-titulo').textContent = 'Editando mensaje';
+  document.getElementById('sala-msg-cancelar').style.display = '';
+  document.getElementById('sala-msg-cuenta').textContent = m.texto.length + '/160';
+  document.getElementById('sala-msg-texto').focus();
+}
+
+async function salaGuardarMensaje() {
+  const id = document.getElementById('sala-msg-id').value;
+  const actual = id ? (SALA.mensajes || []).find(x => x.id === id) : null;
+  const d = await salaPost('/api/sala/mensaje', {
+    id: id || null,
+    texto: document.getElementById('sala-msg-texto').value,
+    desde: document.getElementById('sala-msg-desde').value,
+    hasta: document.getElementById('sala-msg-hasta').value,
+    activo: actual ? actual.activo : true,
+  });
+  if (d) { toast(id ? 'Mensaje actualizado' : 'Mensaje agregado'); salaLimpiarForm(); loadSala(); }
+}
+
+async function salaActivar(id, activo) {
+  const m = (SALA.mensajes || []).find(x => x.id === id);
+  if (!m) return;
+  const d = await salaPost('/api/sala/mensaje', { id, texto: m.texto, desde: m.desde, hasta: m.hasta, activo });
+  if (d) loadSala();
+}
+
+async function salaBorrar(id) {
+  const m = (SALA.mensajes || []).find(x => x.id === id);
+  if (!m || !confirm('¿Borrar este mensaje?\n\n' + m.texto)) return;
+  const d = await salaPost('/api/sala/mensaje/borrar', { id });
+  if (d) { toast('Mensaje borrado'); loadSala(); }
+}
+
+async function salaMover(id, direccion) {
+  const d = await salaPost('/api/sala/mensaje/mover', { id, direccion });
+  if (d) loadSala();
+}
+
+async function salaPausar(i, pausado) {
+  // Por índice y no por nombre: un nombre con apóstrofe ("Don't.mp4") rompería el onclick.
+  const ruta = ((SALA.tele || {}).videos || [])[i].ruta;
+  const d = await salaPost('/api/sala/video/pausar', { ruta, pausado });
+  if (d) { toast(pausado ? 'Video pausado' : 'Video de vuelta en la tele'); loadSala(); }
+}
+
+async function salaGuardarConfig() {
+  const d = await salaPost('/api/sala/config', {
+    cada_cuantos_humor: document.getElementById('sala-cfg-cada').value,
+    segundos_mensaje: document.getElementById('sala-cfg-seg').value,
+    mostrar_hora: document.getElementById('sala-cfg-hora').checked,
+    con_sonido: document.getElementById('sala-cfg-sonido').checked,
+    mostrar_qr_resena: document.getElementById('sala-cfg-qrres').checked,
+    mostrar_qr_agenda: document.getElementById('sala-cfg-qrage').checked,
+    url_resena: document.getElementById('sala-cfg-urlres').value,
+    url_agenda: document.getElementById('sala-cfg-urlage').value,
+  });
+  if (d) { toast('Ajustes guardados'); loadSala(); }
+}
 
 function initSuenio() {
   remotoInit('suenio-url', 'suenio-token', loadSuenio);
@@ -2047,6 +2325,7 @@ function show(sec) {
   if (sec === 'suenio') initSuenio();
   if (sec === 'informes') initInformes();
   if (sec === 'collages') initCollages();
+  if (sec === 'sala') initSala();
 }
 
 // ══════════════════════════════════════════════════════
