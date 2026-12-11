@@ -656,6 +656,45 @@ def avisar_recepcion_quiere_reagendar(id_agenda, telefono, nombre='', fecha=''):
     return _enviar_email_recepcion(f'Pidió cambiar su hora — cita {id_agenda}', html)
 
 
+def avisar_recepcion_sexo_paciente_nuevo(datos, accion, sugerencia=None):
+    """Paciente NUEVO agendo por el sitio: DentiDesk le creo la ficha como
+    "masculino" (createAgenda no recibe el sexo y no hay endpoint para
+    corregirla). Se le pide a recepcion que la corrija o la revise.
+
+    accion: 'femenino' (el nombre dice mujer) o 'revisar' (no se sabe).
+    datos: nombre, rut_fmt, fecha_legible, hora, doctor_nombre, motivo_label.
+    """
+    sugerencia = sugerencia or {}
+    nombre = _escapar_html(_texto_seguro(datos.get('nombre', '')))
+    if accion == 'femenino':
+        titulo = 'Paciente nueva agendada online — cambiar el sexo a Femenino en DentiDesk'
+        que_hacer = ('Abrir su ficha en DentiDesk y cambiar el sexo a <strong>Femenino</strong>. '
+                     'DentiDesk la creó como masculino porque la agenda online no puede enviarle ese dato.')
+        casos = sugerencia.get('casos') or 0
+        conf = sugerencia.get('confianza') or 0
+        por_que = (f'Por su nombre: de {casos} pacientes de la clínica que se llaman así, '
+                   f'el {round(conf * 100)} % son mujeres.') if casos else ''
+        asunto = f'Cambiar sexo a Femenino en DentiDesk — {_texto_seguro(datos.get("nombre", ""))}'
+    else:
+        titulo = 'Paciente nuevo agendado online — revisar el sexo en DentiDesk'
+        que_hacer = ('Revisar el sexo en su ficha de DentiDesk. Quedó como <strong>masculino</strong> '
+                     'por defecto, y por el nombre no se puede saber con seguridad. '
+                     'Si es mujer, cambiarlo a Femenino.')
+        por_que = ''
+        asunto = f'Revisar sexo en DentiDesk — {_texto_seguro(datos.get("nombre", ""))}'
+    filas = (_fila('Qué hacer', que_hacer)
+             + _fila('Paciente', nombre)
+             + _fila('RUT', _escapar_html(str(datos.get('rut_fmt', ''))))
+             + _fila('Cita', _escapar_html(
+                 f"{datos.get('motivo_label', '')} · {datos.get('fecha_legible', '')} "
+                 f"{datos.get('hora', '')} hrs · {datos.get('doctor_nombre', '')}")))
+    if por_que:
+        filas += _fila('Por qué', _escapar_html(por_que))
+    html = _aviso_recepcion_html(titulo, filas, etiqueta='Agenda Online — Aviso',
+                                 pie='Ortodoncia Richard · Sistema de agendamiento online')
+    return _enviar_email_recepcion(asunto, html)
+
+
 # ── NPS / encuesta de satisfaccion ───────────────────────────────────────────
 
 def enviar_nps(cita):

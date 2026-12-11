@@ -4426,6 +4426,33 @@ porque parte de los "errores" son casos donde la sugerencia acierta y la ficha e
 consulta (edición del Google Form, fuera de este repo). Con eso el dato entra declarado y la
 sugerencia queda solo como respaldo.
 
+### Agenda online: la ficha nueva nace "masculino" (2026-12-11)
+
+`createAgenda` **no recibe el sexo** y DentiDesk no tiene endpoint para editar fichas, así que
+todo paciente **nuevo** que agenda por el sitio queda como **masculino** en DentiDesk. Se pidió
+a DentiDesk un campo para el sexo, pero no hay plazo. Mientras tanto, `/api/agenda/reservar`,
+cuando el RUT **no está en la base** (`rec is None`) y DentiDesk está activo, llama a
+`pacientes.accion_sexo_agenda(nombre)` → `genero.accion_agenda()`:
+
+| El nombre dice | Qué pasa |
+|---|---|
+| hombre (≥95 %, ≥5 casos) | nada: DentiDesk ya puso lo correcto |
+| mujer | correo a recepción: *"cambiar el sexo a Femenino en DentiDesk"* |
+| no se sabe | correo a recepción: *"revisar el sexo en DentiDesk"* |
+
+- ⚠️ **El umbral es más exigente que el del informe** (`UMBRAL_AGENDA = 0,95`,
+  `MIN_CASOS_AGENDA = 5`, contra 0,85/3) porque solo el lado "hombre" es silencioso: un
+  error ahí deja a una paciente como hombre y nadie lo revisa. "Mujer" o "no sé" igual pasan
+  por una persona.
+- **No se guarda en la base** (mismo principio de arriba: `saludo()` no debe usar una
+  adivinanza). El sexo correcto entra cuando recepción corrige la ficha y llega el siguiente
+  export del panel.
+- Correo: `notify.avisar_recepcion_sexo_paciente_nuevo()`. Best-effort: si falla, la reserva
+  sigue. No aplica al Estudio Integral ni al reagendamiento (siempre son pacientes con ficha).
+- Si el mismo paciente nuevo agenda dos veces antes del barrido de pacientes (2×/día), el
+  aviso sale dos veces. Se aceptó: es raro y el segundo correo no hace daño.
+- Pruebas: `test_sexo_agenda.py`.
+
 
 ---
 

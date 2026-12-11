@@ -1983,6 +1983,26 @@ def agenda_reservar():
             'doctor_nombre': doctor_nombre, 'motivo_label': motivo_cfg['label'],
         }, cfg)
 
+    # Paciente NUEVO (su RUT no esta en la base): DentiDesk le creo la ficha
+    # como "masculino" -- createAgenda no recibe el sexo y no hay endpoint para
+    # corregirla. Se adivina por el nombre (umbral exigente, genero.accion_agenda):
+    # si dice hombre no se hace nada; si dice mujer o no se sabe, se avisa a
+    # recepcion para corregirla a mano. Solo con DentiDesk real (en mock `rec`
+    # siempre es None). Best-effort: la cita ya quedo hecha.
+    if rec is None and cfg['dentidesk']['enabled'] and not es_reagenda:
+        try:
+            decision = pacientes.accion_sexo_agenda(nombre)
+            if decision['accion'] != 'nada':
+                notify.avisar_recepcion_sexo_paciente_nuevo({
+                    'nombre': f"{nombre} {apellido}".strip(),
+                    'rut_fmt': scheduling.formatear_rut(rut),
+                    'fecha_legible': _fecha_legible(fecha), 'hora': hora,
+                    'doctor_nombre': doctor_nombre, 'motivo_label': motivo_cfg['label'],
+                }, decision['accion'], decision['sugerencia'])
+        except Exception as e:
+            app.logger.error('No se pudo avisar el sexo del paciente nuevo %s: %s',
+                             _rut_log(rut), e)
+
     if es_no_soy_yo or es_completar:
         notify.enviar_solicitud_cambio_datos({
             'nombre': f"{rec.get('nombres','')} {rec.get('apellidos','')}".strip() or nombre,

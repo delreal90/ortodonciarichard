@@ -78,6 +78,17 @@ MIN_CASOS = 3
 # Paula (77%), que es donde el desacuerdo ya no parece ruido.
 UMBRAL = 0.85
 
+# Umbral MAS EXIGENTE para la agenda online (2026-12-11). Ahi el costo de
+# equivocarse no es simetrico: DentiDesk deja "masculino" a todo paciente que
+# crea createAgenda (no acepta el sexo, y no hay endpoint para corregir la
+# ficha). Si el nombre dice "hombre" el sistema NO avisa a nadie, asi que un
+# error en ese lado deja a una paciente como hombre sin que nadie se entere.
+# En cambio "mujer" o "no se" terminan en un correo a recepcion, que mira la
+# ficha. Por eso aca se pide 95% (con 5 casos minimo) y no 85%: se responde
+# menos, y lo que no se responde lo revisa una persona.
+UMBRAL_AGENDA = 0.95
+MIN_CASOS_AGENDA = 5
+
 # Particulas que no son nombres y no aportan evidencia.
 _RELLENO = {'de', 'del', 'la', 'las', 'los', 'y', 'san', 'santa'}
 
@@ -125,22 +136,22 @@ def construir_tabla(registros):
     return tabla
 
 
-def _resolver(clave, tabla):
+def _resolver(clave, tabla, umbral=None, min_casos=None):
     """('M'|'F', confianza, casos) o None si la evidencia no alcanza."""
     celda = tabla.get(clave)
     if not celda:
         return None
     total = celda['M'] + celda['F']
-    if total < MIN_CASOS:
+    if total < (MIN_CASOS if min_casos is None else min_casos):
         return None
     sexo = 'M' if celda['M'] >= celda['F'] else 'F'
     confianza = celda[sexo] / total
-    if confianza < UMBRAL:
+    if confianza < (UMBRAL if umbral is None else umbral):
         return None
     return sexo, round(confianza, 3), total
 
 
-def inferir(nombres, tabla):
+def inferir(nombres, tabla, umbral=None, min_casos=None):
     """Sugiere el sexo a partir del nombre de pila.
 
     Devuelve siempre un dict; 'sexo' vacio significa que no se sabe, que NO es
@@ -156,14 +167,14 @@ def inferir(nombres, tabla):
     #    que distingue de frente "Maria Jose" de "Jose Maria".
     if len(tks) >= 2:
         clave = '%s %s' % (tks[0], tks[1])
-        r = _resolver(clave, tabla)
+        r = _resolver(clave, tabla, umbral, min_casos)
         if r:
             return {'sexo': r[0], 'confianza': r[1], 'casos': r[2],
                     'clave': clave, 'via': 'compuesto'}
 
     # 2. El primer nombre. En castellano manda, y ya separa los dos casos de
     #    arriba por si solo.
-    r = _resolver(tks[0], tabla)
+    r = _resolver(tks[0], tabla, umbral, min_casos)
     if r:
         return {'sexo': r[0], 'confianza': r[1], 'casos': r[2],
                 'clave': tks[0], 'via': 'primer_nombre'}
@@ -171,6 +182,30 @@ def inferir(nombres, tabla):
     # 3. No hay paso 3. Caer al segundo nombre suelto convertiria a
     #    "Jose Maria" en mujer.
     return vacio
+
+
+# Que hacer con un paciente NUEVO que agendo online (su ficha de DentiDesk nacio
+# como "masculino"):
+ACCION_NADA = 'nada'            # el nombre dice hombre con seguridad: ya esta bien
+ACCION_FEMENINO = 'femenino'    # el nombre dice mujer: avisar para corregir
+ACCION_REVISAR = 'revisar'      # no se sabe: avisar para que una persona mire
+
+
+def accion_agenda(nombres, tabla):
+    """Que hacer con el sexo de un paciente nuevo que agendo por el sitio.
+
+    Devuelve {'accion': ACCION_*, 'sugerencia': <resultado de inferir>}.
+    Usa el umbral exigente de la agenda: solo 'nada' es silencioso, asi que
+    solo ese lado necesita estar seguro.
+    """
+    r = inferir(nombres, tabla, umbral=UMBRAL_AGENDA, min_casos=MIN_CASOS_AGENDA)
+    if r['sexo'] == 'M':
+        accion = ACCION_NADA
+    elif r['sexo'] == 'F':
+        accion = ACCION_FEMENINO
+    else:
+        accion = ACCION_REVISAR
+    return {'accion': accion, 'sugerencia': r}
 
 
 def evaluar(registros):

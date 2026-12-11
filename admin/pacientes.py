@@ -97,11 +97,24 @@ def sugerir_genero(nombres):
     docstring de genero.py y el de saludo() aca abajo.
     """
     import genero
+    return genero.inferir(nombres, _tabla_genero())
+
+
+def _tabla_genero():
+    import genero
     idx = _load_index()
     if _TABLA_GENERO['n'] != len(idx):
         _TABLA_GENERO['tabla'] = genero.construir_tabla(idx.values())
         _TABLA_GENERO['n'] = len(idx)
-    return genero.inferir(nombres, _TABLA_GENERO['tabla'])
+    return _TABLA_GENERO['tabla']
+
+
+def accion_sexo_agenda(nombres):
+    """Para un paciente NUEVO que agendo online: 'nada' | 'femenino' |
+    'revisar' (ver genero.accion_agenda). Tampoco se guarda en la base: decide
+    solo si se le avisa a recepcion para corregir la ficha en DentiDesk."""
+    import genero
+    return genero.accion_agenda(nombres, _tabla_genero())
 
 
 def saludo(rut_o_rec):
