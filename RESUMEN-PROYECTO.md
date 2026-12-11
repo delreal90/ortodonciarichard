@@ -4,6 +4,10 @@ Mapa general para retomar o construir algo NUEVO relacionado, sin leer todo el
 `CLAUDE.md` (que tiene el detalle fino de cada sistema y bug). Cuando necesites
 profundizar en un sistema, salta a su sección en `CLAUDE.md`.
 
+> Última actualización: **2026-12-11**, al pasar de la cuenta personal de Claude del
+> Dr. Alberto a la cuenta de la clínica. Cubre lo construido hasta el buscador de casos
+> tratados y los estudios de ortodoncia (2026-12-10).
+
 ## Qué es
 Clínica de ortodoncia en Las Condes, Santiago. El proyecto tiene 4 piezas:
 1. **Sitio web** estático (HTML/CSS/JS puro) — GitHub Pages, dominio
@@ -11,20 +15,41 @@ Clínica de ortodoncia en Las Condes, Santiago. El proyecto tiene 4 piezas:
    Optimizado para SEO y búsqueda por IA (2026-07-24): schema.org JSON-LD
    (Dentist + 4 doctores como Physician, con credenciales y N° de registro de la
    Superintendencia de Salud), meta OG/canonical/geo, `robots.txt` (permite crawlers
-   de IA: GPTBot/ClaudeBot/PerplexityBot/etc.) y `sitemap.xml`.
+   de IA: GPTBot/ClaudeBot/PerplexityBot/etc.) y `sitemap.xml`. Desde el 2026-10-07,
+   **páginas citables** (4 de doctores, 5 guías para pacientes, `tecnologia.html`,
+   `llms.txt`) generadas por `tools/generar_paginas.py` — se edita el script, nunca el
+   `.html` generado. Search Console + Bing Webmaster + IndexNow en cada push.
+   Banner de cookies y casillas de consentimiento por la **Ley 21.719** (vigente desde el
+   1-dic-2026).
 2. **Backend Flask** (`admin/`) — en **Render** (plan Starter, siempre activo).
    **Deploy = `git push`** (Render redespliega solo desde el mismo repo).
 3. **Extensión F2** (`dentidesk-assistant/`, Manifest V3) — asistente que la
    secretaria invoca con F2 sobre `app.dentidesk.cl`. Proyecto **separado, pensado
    para comercializarse**; carpeta compartida entre los PC de la clínica.
 4. **Sub-apps** servidas por el mismo backend: panel admin, agendamiento online,
-   consentimientos, seguros complementarios, compras/stock.
+   consentimientos, seguros complementarios, compras/stock (`/compras`), tareas del
+   personal (`/tareas`), informe de evaluación (`/informe-pc`), PSQ y tamizaje (`/psq`,
+   `/tamizaje`).
+
+Alrededor del repo, en `Claude Code Playground\`, hay **sistemas que no viajan por
+`git push`** (ver "Fuera de este repo", al final).
 
 ## Infra y convenciones (importantes)
 - **Deploy backend:** `cd ortodonciarichard && git add . && git commit && git push`.
 - 🔒 **El repo es PÚBLICO** (sirve el sitio por GitHub Pages). Ningún dato personal puede
   quedar versionado: exports de pacientes, fechas de nacimiento, credenciales y tokens van
   siempre a `.gitignore` + disco persistente. Revisar `git status` antes de un `git add .`.
+  ⚠️ **Dejarlo privado no es la solución**: sin GitHub Pro eso **apaga GitHub Pages** (el
+  sitio cayó así el 2026-10-08). Lo que evita que Pages publique `CLAUDE.md` o el código es
+  `_config.yml` (raíz): una carpeta o archivo interno nuevo en la raíz va a su lista.
+- Render tiene `rootDir: admin`: **un push que no toca `admin/` no reinicia el backend**
+  (el sitio se puede publicar de día sin cortar la agenda).
+- **Nada de producción usa Claude** (verificado el 2026-12-11): sitio, Render, agenda, panel,
+  F2, WhatsApp de Meta y correos funcionan con cualquier cuenta de Claude, o sin ninguna. Lo
+  que sí corre con la cuenta de Claude del PC ESTUDIO3D: la mesa de ayuda (`soporte-clinica`,
+  con su llave `claude setup-token`), la revisión diaria de evoluciones (tarea programada +
+  Claude en Chrome) y las tareas programadas locales. Lista de verificación del cambio de
+  cuenta: `Claude Code Playground\respaldo-cuenta-claude\LEEME.md`.
 - **Secretos:** SIEMPRE como env vars en Render (`DENTIDESK_*`, `ADMIN_TOKEN`,
   `KIOSK_TOKEN`, `WA_TOKEN`/`WA_*`, `SMTP_USER`/`SMTP_PASS`, `CONSENT_SECRET`,
   `SEGUROS_SECRET`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `PRINT_TOKEN`, `COMPRAS_SEED_*`).
@@ -51,7 +76,7 @@ Clínica de ortodoncia en Las Condes, Santiago. El proyecto tiene 4 piezas:
   faltaba: la agenda online **le escondía horas válidas al paciente** todos los días.
   Los módulos con nombre propio (`consentimientos.ahora_chile`, `seguros.ahora_chile`,
   `stats._ahora_cl`, `compras.ahora_cl`, `cumpleanos.ahora_chile`) ahora delegan en él.
-- 🧪 **Pruebas:** `cd admin && python test_todo.py` → **1.065 pruebas, 39 suites**, cero red,
+- 🧪 **Pruebas:** `cd admin && python test_todo.py` → **1.580 pruebas, 50 suites** (2026-12-11), cero red,
   cero correo, cero WhatsApp, cero DentiDesk. Se puede correr en cualquier momento, aun con
   producción andando. Correrlas antes de cada push. El número que manda es el que imprime
   `test_todo.py` al terminar, no el que diga un `.md`.
@@ -148,12 +173,13 @@ Hueco preexistente que NO se tocó: `_segFetch`/`_cdFetch`/`_satFetch` del panel
   `ListaNoMolestar`, `bloqueo()` y `primera_guarda()`. **`no_molestar` se evalúa
   siempre primero y nunca es forzable** — es el opt-out del paciente, ningún override
   del F2 lo salta. Los opt-out son independientes entre sistemas a propósito.
-- `test_todo.py` — corre TODAS las suites de una vez: **1.065 pruebas en 39 suites**, cero
+- `test_todo.py` — corre TODAS las suites de una vez: **1.580 pruebas en 50 suites** (2026-12-11), cero
   red / correo / WhatsApp / DentiDesk (se pueden correr con producción andando). El número
   que manda es el que imprime al terminar, no el que diga un `.md`. **Obligatorio antes de
   cada `git push`**, que en este proyecto ES el deploy.
-- `server.py` — todas las rutas Flask + schedulers en hilos (`_loop_*`). ~5.4k líneas,
-  162 rutas.
+- `server.py` — todas las rutas Flask + schedulers en hilos (`_loop_*`). ~10,2k líneas,
+  ~330 rutas (2026-12). `test_loops.py` revisa que ningún `_loop_*` lea una variable antes
+  de asignarla (un error así se lo traga el `except` del loop sin que nada se vea roto).
 - `scheduling.py` + `scheduling_config.json` — reglas de negocio, motivos, IDs,
   ocupación simulada. `dentidesk.py` — cliente de la API (modo mock si `enabled=false`).
 - `notify.py` — email SMTP Gmail + `.ics`; despacha email/WhatsApp. `wa_cloud.py` —
@@ -178,7 +204,15 @@ Hueco preexistente que NO se tocó: `_segFetch`/`_cdFetch`/`_satFetch` del panel
 - `kpi.py` — **datamart de KPIs** (sobre `clinica.db`). Copia local de
   la agenda + las consultas que la convierten en indicadores. Cero red al consultar.
   Segunda excepción legítima a la regla del JSON, igual que `compras.py`.
-- `panel.html` — panel admin (pestañas; las "remotas" hablan directo a Render con ADMIN_TOKEN).
+- `memoria.py` — límite de arenas de malloc + `memoria.tarea()` alrededor de cada tarea
+  pesada (gc + `malloc_trim`). Render tiene 512 MB (ver "Operación en producción").
+- Módulos nuevos de oct-dic 2026 (detalle en sus secciones de `CLAUDE.md`):
+  `perfil.py` + `referidos.py` + `geocodificar.py` (perfil de pacientes), `tareas.py`
+  (tareas del personal), `casos.py` + `estudios.py` (casos tratados), `llamadas_perdidas.py`
+  y `mensajes_libres.py` (WhatsApp entrante), `reagenda_pendientes.py`, `fotos_finales.py`
+  (aviso de collage), `genero.py` (sexo sugerido por el nombre), `tamizaje_link.py`.
+- `panel.html` — panel admin (pestañas; las "remotas" hablan directo a Render con ADMIN_TOKEN
+  y las claves compartidas `stats_url`/`stats_token`).
 
 ## Sistemas construidos (una línea + dónde mirar en CLAUDE.md)
 - **Agendamiento online** — modal 4 pasos en el sitio → crea cita en DentiDesk.
@@ -204,6 +238,13 @@ Hueco preexistente que NO se tocó: `_segFetch`/`_cdFetch`/`_satFetch` del panel
   panel. ⚠️ En el barrido de días pasados NO se usa `dentidesk._ESTADOS_INACTIVOS` (incluye
   "Atendido", que ahí es justo la señal buena). → "Recordatorio de Control Dental".
 - **Compras / Gastos / Stock** — app con login/roles propios, SQLite, escaneo, etiquetas. → "Compras".
+  Lo de sep-dic 2026: fusionar productos duplicados, etiquetas QR en hojas de stickers
+  (Demarka 7001, recuerda los stickers usados), factura en dos manos (uno ingresa el total,
+  Inventario los productos), forma de pago por tarjeta para cuadrar la cartola, pago en
+  cuotas, edición completa de una compra, compra por paquetes, **gastos fijos del mes**
+  (tab admin) y marca de **naturaleza** (inversión / no es gasto / duplicado: se marca, no
+  se borra). Rol **Inventario**: solo lo operativo, Historial de los últimos 2 meses, sin
+  totales ni proveedores 🔒 confidenciales — el filtro lo aplica el **servidor**.
 - **NPS / Satisfacción por WhatsApp** — barrido de citas atendidas → encuesta de 3 botones
   (Excelente/Buena/Puede mejorar). Promotor → link de reseña Google con el nombre del doctor;
   detractor → aviso a recepción. Módulo `nps.py`, override manual desde F2 (Enviar/No Enviar),
@@ -229,6 +270,12 @@ Hueco preexistente que NO se tocó: `_segFetch`/`_cdFetch`/`_satFetch` del panel
   ⚠️ Mirar `tasa_no_ocurrio`, **no** `tasa_inasistencia`: en 2023 la clínica cambió cómo
   etiqueta las citas incumplidas y la inasistencia "cayó" a 0,2% sin que la fuga real
   (~21%) se moviera. → "Panel de KPIs".
+  ⚠️ **Tasas solo sobre cohortes cerradas**: hasta el 2026-09-25 la conversión de un
+  período reciente daba 100% por construcción (sesgo de supervivencia). Destinos manuales
+  de la primera consulta desde el panel (en tratamiento / control programado con mes / no
+  requiere / no inicia), y los **controles programados** se comparan solos contra la agenda.
+  Gastos, margen y **costo hora sillón** desde Compras: el margen solo usa meses con boletas
+  y gastos completos. → "Destino de la primera consulta", "Gastos en la pestaña KPIs".
 - **Reporte semanal de KPIs** — correo de los lunes al Dr. Alberto con 4 áreas
   (`reporte_semanal.py`). Desde 2026-08-21 lee del datamart. → "Reporte semanal".
 - **Informe de evaluación** — el paciente pagaba $50.000 y el único papel que se
@@ -249,13 +296,75 @@ Hueco preexistente que NO se tocó: `_segFetch`/`_cdFetch`/`_satFetch` del panel
   No crea estado en el backend. Se reparte con un **paquete fuera del repo**
   (`../instalar-carpeta-paciente/`, 22 MB, trae Python embebido) — ⚠️ es una COPIA: tras
   tocar el código hay que correr su `ACTUALIZAR-PAQUETE.bat` y reinstalar PC por PC, nada
-  viaja por `git push`. **Estado: código listo, despliegue a medias.**
-  → "Carpeta de fotos del paciente desde el F2".
+  viaja por `git push`. Desde el 2026-09-22 el ayudante **trae solo las actualizaciones
+  del F2** desde `\\ESTUDIO3D\dentidesk-assistant` (cada hora; Chrome las toma al
+  reiniciarse). → "Carpeta de fotos del paciente desde el F2".
+- **Aviso de collage post-tratamiento** (2026-09-04) — detecta la primera cita atendida
+  después de un retiro de aparatos (no un motivo "fotos": casi no se usa) y manda un correo
+  diario al Dr. Alberto. Arranca APAGADO. → "Aviso de collage post-tratamiento".
+- **Sexo sugerido por el nombre** (`genero.py`, 2026-09-01) — solo como sugerencia en el
+  informe de evaluación; ⚠️ **nunca** en el saludo de un mensaje. → "Sexo del paciente".
+- **Llamadas de WhatsApp** (2026-09-22) — el número vive en la Cloud API y nadie puede
+  contestar: se rechaza la llamada, se le responde por escrito y se avisa a recepción. El
+  botón de llamar no se puede esconder hasta subir a TIER_2000. → "Llamadas de WhatsApp".
+- **Mensajes escritos al WhatsApp** (2026-10-08) — correo a recepción a los 5 min si nadie
+  contestó desde la bandeja; auto-respuesta solo fuera de horario. → "Mensajes escritos".
+- **Perfil de pacientes** (2026-10-02/06) — pestaña "👥": quién llega, quién inicia, de
+  dónde (mapa de calor, Censo 2024, Nominatim) y por recomendación de quién (`referidos.py`
+  aprende de lo que se confirma). Estado de cada paciente (`kpi.estado_pacientes`). La
+  extensión F2 sube cada día el **Listado de pacientes** de DentiDesk (direcciones nuevas).
+  ⚠️ "Las Condes / Las Condes" es el **relleno por defecto** de DentiDesk, no una dirección.
+  ⚠️ Intereses solo de lo que el paciente contó en la ficha: **nunca** cruzar con redes
+  sociales. → "Perfil de pacientes".
+- **Tareas para tiempos muertos** (2026-10-14) — sitio `/tareas` con los mismos usuarios
+  de Compras pero **rol separado por sitio**; propuesta diaria al Dr. por correo antes de
+  publicar (abrir el link nunca aprueba). → "Tareas para tiempos muertos".
+- **Observador de fotos de DIGITAL1** (2026-10-23) — vive fuera del repo; del backend solo
+  usa `/api/fotos/agenda-dia` y `/api/fotos/aviso`. → "Observador de fotos".
+- **Seguros: boleta anterior** (2026-11-11) — formularios de atenciones pasadas eligiendo
+  la boleta desde el F2 (6 meses atrás). → "Formulario de una atención PASADA".
+- **Buscador de casos tratados** (2026-12-10) — pestaña "🔎 Casos tratados": arma
+  "episodios" de tratamiento desde la agenda (aparato, fase, edad al inicio, duración) y
+  los cruza con los **estudios de ortodoncia de DentiDesk** (cefalometría, clases de Angle,
+  diagnóstico), que la extensión F2 lee con la sesión del navegador. La fase es una regla
+  propuesta, falta que el Dr. la confirme. → "Buscador de casos tratados".
+
+## Operación en producción (lo aprendido en oct-2026)
+- **`GET /api/salud`** (público, sin datos personales) es lo primero que se mira ante
+  cualquier reclamo: `uptime_s` (¿se reinició?), consultas lentas, `memoria_mb`,
+  `topes_activos`/`ip_fuente`, `scheduler_aqui`.
+- **Lentitud de la agenda online**: no era el código sino la falta de CPU de Render ante
+  ráfagas de llamadas a DentiDesk. Sesión HTTP compartida (`dentidesk._HTTP`), agenda
+  cacheada y un calentador que la mantiene en memoria. Toda llamada nueva a DentiDesk debe
+  usar `_HTTP.post`. Los GET del frontend se reintentan solos; **los POST nunca**.
+- **Topes por IP**: el tráfico entra por Cloudflare, así que la IP real es
+  `CF-Connecting-IP` (`server._ip_cliente()`). Y `@rate_limit` va **debajo** de
+  `@app.route`, o no existe (hay prueba).
+- **Memoria (512 MB)**: Render arranca gunicorn con `--preload`, así que el scheduler
+  arranca con la **primera solicitud** del proceso, no al importar. Las marcas de "ya corrió
+  hoy" de los loops viven en disco (`loops_estado.json`). Respaldo a las 04:30; ⚠️ no
+  copiar las bases con SQLite (`backup()`/`VACUUM INTO` se colgaron en Render).
+
+## Fuera de este repo (`Claude Code Playground\`)
+No se despliegan con `git push` y **no se versionan** (llevan tokens o datos de pacientes):
+- `soporte-clinica/` — mesa de ayuda "🆘 Ayuda" de los PC; servidor en ESTUDIO3D :8790,
+  responde con Claude (`claude -p`). Lee su `CLAUDE.md` y `PROTOCOLO.md`.
+- `revision-evoluciones/` — runbooks de la revisión diaria de evoluciones (tarea
+  programada 09:00/14:00/18:00 con Claude en Chrome); manda los correos vía el backend.
+- `ordenar-fotos/` — observador que aprende a ordenar fotos en DIGITAL1 (`LEEME.md`).
+- `respaldo-digital1/` — respaldo nocturno de `\\DIGITAL1\Registros Pacientes` a Drive.
+- `instalar-carpeta-paciente/` — paquete para instalar el F2 + ayudante en un PC.
+- `dentidesk-assistant/` — la extensión F2 (`config.js` con el ADMIN_TOKEN).
+- `respaldo-cuenta-claude/` — respaldo y lista de verificación del cambio de cuenta de
+  Claude (2026-12-11).
 
 ## Memorias (contexto que no está en el código)
-En `C:\Users\ESTUDIO3D\.claude\projects\...\memory\`: índice en `MEMORY.md`. Relevantes:
-`ortodoncia-richard-backend`, `asistente-f2-dentidesk`, `whatsapp-cloud-api-ortodoncia`,
-`seguros-complementarios`.
+Viven en el PC, no en la cuenta de Claude: `C:\Users\ESTUDIO3D\.claude\projects\
+C--Users-ESTUDIO3D-Claude-Code-Playground\memory\` (las generales: `ortodoncia-richard-backend`,
+`asistente-f2-dentidesk`, `whatsapp-cloud-api-ortodoncia`, `seguros-complementarios`,
+`red-internet-failover`…) y `...-ortodonciarichard\memory\` (horario del personal, mesa de
+ayuda, red, DIGITAL1, observador de fotos, cambio de cuenta). Índice en cada `MEMORY.md`.
+`CLAUDE.local.md` (gitignored) las enlaza para las sesiones abiertas dentro de este repo.
 
 ## Para un producto NUEVO relacionado
 Reutilizable directo: el backend Flask en Render (agrega un módulo autocontenido +
