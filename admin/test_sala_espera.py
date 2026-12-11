@@ -147,6 +147,50 @@ class TestLatido(unittest.TestCase):
             sala.pausar_video('../x.mp4')
 
 
+class TestVimeo(unittest.TestCase):
+    def setUp(self):
+        _reset()
+
+    def test_formatos_de_enlace(self):
+        casos = {
+            'https://vimeo.com/123456789': ('123456789', ''),
+            'https://vimeo.com/123456789/abcdef1234': ('123456789', 'abcdef1234'),
+            'https://player.vimeo.com/video/123456789?h=abcdef1234': ('123456789', 'abcdef1234'),
+            # En un showcase el primer numero es la coleccion, no el video.
+            'https://vimeo.com/showcase/1234567/video/987654321': ('987654321', ''),
+            'https://vimeo.com/channels/staffpicks/22439234': ('22439234', ''),
+        }
+        for url, esperado in casos.items():
+            with self.subTest(url=url):
+                self.assertEqual(sala.leer_vimeo(url), esperado)
+
+    def test_enlaces_que_no_son_de_vimeo(self):
+        for url in ('https://youtube.com/watch?v=1', 'https://evilvimeo.com/123456789',
+                    'javascript:alert(1)', '', 'https://vimeo.com/acerca'):
+            with self.subTest(url=url), self.assertRaises(sala.ErrorSala):
+                sala.leer_vimeo(url)
+
+    def test_agregar_apagar_borrar(self):
+        v = sala.agregar_vimeo('https://vimeo.com/123456789/abcdef1234', 'Higiene con brackets')
+        self.assertEqual(sala.pantalla(HOY)['vimeo'],
+                         [{'id': '123456789', 'hash': 'abcdef1234', 'titulo': 'Higiene con brackets'}])
+        with self.assertRaises(sala.ErrorSala):
+            sala.agregar_vimeo('https://player.vimeo.com/video/123456789')   # repetido
+        sala.cambiar_vimeo(v['id'], activo=False)
+        self.assertEqual(sala.pantalla(HOY)['vimeo'], [])
+        sala.borrar_vimeo(v['id'])
+        self.assertEqual(sala.admin(HOY)['vimeo'], [])
+
+    def test_fallidos_se_informan_al_panel(self):
+        sala.agregar_vimeo('https://vimeo.com/123456789')
+        sala.registrar_latido({'vimeo_fallidos': ['123456789', 'basura'],
+                               'reproduciendo': 'Vimeo/123456789'})
+        d = sala.admin(HOY)
+        self.assertTrue(d['vimeo'][0]['fallo'])
+        self.assertEqual(d['tele']['vimeo_fallidos'], ['123456789'])
+        self.assertEqual(d['tele']['reproduciendo'], 'Vimeo/123456789')
+
+
 class TestRutas(unittest.TestCase):
     """Que las rutas del panel exijan el token y las de la tele no."""
 

@@ -1610,6 +1610,23 @@
         <div id="sala-videos"><p style="font-size:.85rem;color:#718096">Sin cargar.</p></div>
       </div>
 
+      <div class="card" style="margin-bottom:18px">
+        <h3 style="margin-bottom:4px">Videos de Vimeo (AAO)</h3>
+        <p style="font-size:.82rem;color:#718096;margin-bottom:12px">
+          Pega el enlace del video de Vimeo. Se intercalan con los <em>Educativos</em>.
+          <strong>Necesitan internet</strong>: si se corta, la tele los salta y sigue con lo que
+          tiene guardado. Si el dueño del video no permite mostrarlo fuera de su sitio, la tele
+          también lo salta y acá aparece marcado.</p>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-bottom:12px">
+          <div style="flex:2;min-width:260px"><label style="font-size:.82rem">Enlace de Vimeo</label>
+            <input type="text" id="sala-vimeo-url" placeholder="https://vimeo.com/123456789" style="margin-bottom:0"></div>
+          <div style="flex:1;min-width:180px"><label style="font-size:.82rem">Nombre (opcional)</label>
+            <input type="text" id="sala-vimeo-titulo" placeholder="Ej: Higiene con brackets" style="margin-bottom:0"></div>
+          <button class="btn btn-primary btn-sm" onclick="salaAgregarVimeo()">Agregar</button>
+        </div>
+        <div id="sala-vimeo"><p style="font-size:.85rem;color:#718096">Sin cargar.</p></div>
+      </div>
+
       <div class="card">
         <h3 style="margin-bottom:12px">Ajustes</h3>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:4px 24px;font-size:.88rem">
@@ -1919,6 +1936,14 @@ function _salaHaceCuanto(visto) {
   return isNaN(min) ? null : min;
 }
 
+function _salaNombreVideo(ruta) {
+  if (ruta.startsWith('Vimeo/')) {
+    const x = (SALA.vimeo || []).find(v => 'Vimeo/' + v.id === ruta);
+    return x ? x.titulo + ' (Vimeo)' : ruta;
+  }
+  return ruta;
+}
+
 function pintarSala() {
   const d = SALA;
   // ── Estado de la tele
@@ -1931,7 +1956,7 @@ function pintarSala() {
   } else if (min <= 10) {
     html = `<p style="font-size:.9rem;color:#2f855a"><strong>● Funcionando.</strong> Se reportó hace ` +
            `${min <= 1 ? 'un momento' : min + ' minutos'}.` +
-           (t.reproduciendo ? ` Está pasando <em>${_esc(t.reproduciendo)}</em>.` : '') + '</p>';
+           (t.reproduciendo ? ` Está pasando <em>${_esc(_salaNombreVideo(t.reproduciendo))}</em>.` : '') + '</p>';
   } else {
     html = `<p style="font-size:.9rem;color:#c53030"><strong>● Sin noticias</strong> desde el ` +
            `${_esc(t.visto.slice(8, 10) + '/' + t.visto.slice(5, 7) + ' ' + t.visto.slice(11, 16))}. ` +
@@ -1976,6 +2001,21 @@ function pintarSala() {
           <button class="btn btn-sm" onclick="salaPausar(${vs.indexOf(v)},${!v.pausado})">${v.pausado ? 'Volver a mostrar' : 'Pausar'}</button>
         </div>`).join('') : '<p style="font-size:.8rem;color:#a0aec0">Ninguno.</p>')
       ).join('');
+
+  // ── Vimeo
+  const vm = d.vimeo || [];
+  document.getElementById('sala-vimeo').innerHTML = !vm.length
+    ? '<p style="font-size:.85rem;color:#718096">No hay videos de Vimeo.</p>'
+    : vm.map((x, i) => `<div style="display:flex;gap:10px;align-items:center;padding:7px 4px;border-bottom:1px solid #f1f5f9;font-size:.85rem">
+        <div style="flex:1;${x.activo ? '' : 'color:#a0aec0'}">
+          <div>${_esc(x.titulo)}</div>
+          <div style="font-size:.75rem;color:#718096">${_esc(x.url || ('vimeo.com/' + x.id))}</div>
+          ${x.fallo ? '<div style="font-size:.78rem;color:#c53030;font-weight:600">La tele no pudo mostrarlo: puede que la AAO solo permita verlo en su sitio, o que no haya habido internet.</div>' : ''}
+        </div>
+        <label style="font-weight:400;font-size:.82rem;margin:0;white-space:nowrap">
+          <input type="checkbox" ${x.activo ? 'checked' : ''} onchange="salaVimeoActivar(${i},this.checked)"> encendido</label>
+        <button class="btn btn-danger btn-sm" onclick="salaVimeoBorrar(${i})">Borrar</button>
+      </div>`).join('');
 
   // ── Ajustes
   const c = d.config || {};
@@ -2046,6 +2086,32 @@ async function salaPausar(i, pausado) {
   const ruta = ((SALA.tele || {}).videos || [])[i].ruta;
   const d = await salaPost('/api/sala/video/pausar', { ruta, pausado });
   if (d) { toast(pausado ? 'Video pausado' : 'Video de vuelta en la tele'); loadSala(); }
+}
+
+async function salaAgregarVimeo() {
+  const d = await salaPost('/api/sala/vimeo', {
+    url: document.getElementById('sala-vimeo-url').value,
+    titulo: document.getElementById('sala-vimeo-titulo').value,
+  });
+  if (d) {
+    document.getElementById('sala-vimeo-url').value = '';
+    document.getElementById('sala-vimeo-titulo').value = '';
+    toast('Video de Vimeo agregado'); loadSala();
+  }
+}
+
+async function salaVimeoActivar(i, activo) {
+  const x = (SALA.vimeo || [])[i];
+  if (!x) return;
+  const d = await salaPost('/api/sala/vimeo', { id: x.id, activo });
+  if (d) loadSala();
+}
+
+async function salaVimeoBorrar(i) {
+  const x = (SALA.vimeo || [])[i];
+  if (!x || !confirm('¿Sacar este video de Vimeo de la lista?\n\n' + x.titulo)) return;
+  const d = await salaPost('/api/sala/vimeo/borrar', { id: x.id });
+  if (d) { toast('Video de Vimeo borrado'); loadSala(); }
 }
 
 async function salaGuardarConfig() {

@@ -5220,7 +5220,16 @@ tele pública; la segunda guarda nombres de archivo saneados (solo `Humor/` o
 Los 5 iniciales se siembran **y se guardan** la primera vez (si solo se devolvieran, cada
 lectura inventaba ids nuevos y no se podían borrar: lo pilló `test_sala_espera`).
 
-**El mini PC:** código en `Claude Code Playground/sala-espera-tv/` (fuera de este repo;
+**Vimeo (videos AAO):** `vimeo` en el JSON, rutas `/api/sala/vimeo` y `/vimeo/borrar`.
+`leer_vimeo()` acepta vimeo.com/ID, /ID/HASH (no listado), player.vimeo.com/video/ID?h=,
+canales y showcase (en `/showcase/1/video/2` el video es el 2). La tele informa los que
+no pudo mostrar en el latido (`vimeo_fallidos`) y el panel los marca.
+
+**Dónde corre la tele (2026-12-11):** ESTUDIO3D sirve la pantalla a la red local
+(`http://192.168.86.34:8797`, `D:\SalaEspera`, copia los videos desde `G:\Mi unidad\Sala de
+espera`). La opción del mini PC sigue disponible.
+
+**El programa de la tele:** código en `Claude Code Playground/sala-espera-tv/` (fuera de este repo;
 leer su `LEEME.md`). `servidor_tv.py` (solo biblioteca estándar, Python embebido) sirve
 la pantalla en `127.0.0.1:8797`, guarda la última copia de `/pantalla` y manda el latido
 cada 5 min; Edge en modo kiosco la muestra.

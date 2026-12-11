@@ -7800,6 +7800,26 @@ def sala_video_pausar():
     return _sala_resp(lambda: _sala.pausar_video(d.get('ruta'), bool(d.get('pausado', True))))
 
 
+@app.route('/api/sala/vimeo', methods=['POST'])
+def sala_vimeo():
+    """Agrega (con 'url'), enciende/apaga o renombra (con 'id') un video de Vimeo."""
+    if not _check_admin_token():
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    d = request.get_json(silent=True) or {}
+    if d.get('id'):
+        return _sala_resp(lambda: _sala.cambiar_vimeo(
+            d['id'], d.get('activo'), d.get('titulo')))
+    return _sala_resp(lambda: {'video': _sala.agregar_vimeo(d.get('url'), d.get('titulo'))})
+
+
+@app.route('/api/sala/vimeo/borrar', methods=['POST'])
+def sala_vimeo_borrar():
+    if not _check_admin_token():
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    d = request.get_json(silent=True) or {}
+    return _sala_resp(lambda: _sala.borrar_vimeo(d.get('id')))
+
+
 # ── TAREAS PARA TIEMPOS MUERTOS (tareas.py) ────────────────────────────────────
 # La bolsa vive en la app de Compras: mismo login y mismo celular de cada persona.
 # Lo que cada una ve lo decide su PUESTO (usuarios.puesto), no su rol.

@@ -51,6 +51,7 @@ backup.py lo respalda solo (respalda todo *.json de esa carpeta).
 import os
 import re
 import uuid
+import urllib.parse
 import logging
 from pathlib import Path
 
@@ -129,6 +130,7 @@ def _normalizar(datos):
     cfg.update({k: v for k, v in (datos.get('config') or {}).items() if k in CONFIG_DEFAULT})
     datos['config'] = cfg
     datos.setdefault('pausados', [])
+    datos.setdefault('vimeo', [])
     datos.setdefault('tele', {})
     return datos
 
@@ -203,6 +205,9 @@ def pantalla(hoy=None):
         'qr_resena': _qr_svg(cfg['url_resena']) if cfg['mostrar_qr_resena'] else '',
         'qr_agenda': _qr_svg(cfg['url_agenda']) if cfg['mostrar_qr_agenda'] else '',
         'pausados': list(d['pausados']),
+        # Solo los encendidos; la tele los intercala con los Educativos.
+        'vimeo': [{'id': v['id'], 'hash': v.get('hash', ''), 'titulo': v.get('titulo', '')}
+                  for v in d['vimeo'] if v.get('activo')],
     }
 
 
@@ -215,7 +220,9 @@ def admin(hoy=None):
     pausados = set(d['pausados'])
     tele['videos'] = [dict(v, pausado=v['ruta'] in pausados)
                       for v in tele.get('videos', [])]
-    return {'mensajes': mensajes, 'config': d['config'], 'tele': tele,
+    fallidos = set(tele.get('vimeo_fallidos') or [])
+    vimeo = [dict(v, fallo=v['id'] in fallidos) for v in d['vimeo']]
+    return {'mensajes': mensajes, 'config': d['config'], 'tele': tele, 'vimeo': vimeo,
             'pausados': sorted(pausados), 'hoy': hoy}
 
 
@@ -328,12 +335,98 @@ def pausar_video(ruta, pausado=True):
     _actualizar(_fn)
 
 
+# ── Videos de Vimeo ───────────────────────────────────────────────────────
+# Los videos educativos de la AAO para socios estan en Vimeo. Se pasan en vivo
+# (necesitan internet) con el reproductor oficial de Vimeo dentro de la pantalla.
+# Si el dueno los restringio a su propio sitio, Vimeo se niega a mostrarlos: la
+# tele los salta y los informa en el latido, y el panel lo muestra.
+
+MAX_VIMEO = 100
+
+def leer_vimeo(url):
+    """'https://vimeo.com/123/abc' -> ('123', 'abc'). Lanza ErrorSala si no es de Vimeo.
+
+    Formatos: vimeo.com/123, vimeo.com/123/abcdef (no listado),
+    player.vimeo.com/video/123?h=abcdef, vimeo.com/channels/x/123,
+    vimeo.com/showcase/1/video/123 (ahi el 1 es la coleccion, no el video)."""
+    url = (url or '').strip()
+    try:
+        u = urllib.parse.urlparse(url)
+    except ValueError:
+        u = None
+    host = (u.hostname or '').lower() if u else ''
+    if not u or u.scheme not in ('http', 'https') or not (host == 'vimeo.com' or host.endswith('.vimeo.com')):
+        raise ErrorSala('Ese enlace no parece de Vimeo. Debe verse como https://vimeo.com/123456789')
+    segs = [x for x in u.path.split('/') if x]
+    id_, h = '', ''
+    if 'video' in segs and segs.index('video') + 1 < len(segs):
+        id_ = segs[segs.index('video') + 1]
+    else:
+        nums = [k for k, x in enumerate(segs) if x.isdigit()]
+        if nums:
+            k = nums[-1]
+            id_ = segs[k]
+            if k + 1 < len(segs) and re.fullmatch(r'[0-9a-f]{6,20}', segs[k + 1], re.I):
+                h = segs[k + 1]
+    if not re.fullmatch(r'\d{5,12}', id_ or ''):
+        raise ErrorSala('No encontré el número del video en ese enlace de Vimeo.')
+    if not h:
+        h = (urllib.parse.parse_qs(u.query).get('h') or [''])[0]
+        if not re.fullmatch(r'[0-9a-f]{6,20}', h, re.I):
+            h = ''
+    return id_, h.lower()
+
+
+def agregar_vimeo(url, titulo=''):
+    id_, h = leer_vimeo(url)
+    titulo = ' '.join((titulo or '').split())[:120]
+    resultado = {}
+
+    def _fn(d):
+        if any(v['id'] == id_ for v in d['vimeo']):
+            raise ErrorSala('Ese video de Vimeo ya está en la lista.')
+        if len(d['vimeo']) >= MAX_VIMEO:
+            raise ErrorSala(f'Ya hay {MAX_VIMEO} videos de Vimeo. Borra alguno antes.')
+        v = {'id': id_, 'hash': h, 'titulo': titulo or f'Vimeo {id_}', 'activo': True,
+             'url': url.strip()[:300],
+             'creado': fechas.ahora_chile().strftime('%Y-%m-%d %H:%M')}
+        d['vimeo'].append(v)
+        resultado.update(v)
+
+    _actualizar(_fn)
+    return resultado
+
+
+def cambiar_vimeo(id_, activo=None, titulo=None):
+    def _fn(d):
+        for v in d['vimeo']:
+            if v['id'] == str(id_):
+                if activo is not None:
+                    v['activo'] = bool(activo)
+                if titulo is not None:
+                    v['titulo'] = ' '.join(str(titulo).split())[:120] or v['titulo']
+                return
+        raise ErrorSala('Ese video de Vimeo ya no existe.')
+    _actualizar(_fn)
+
+
+def borrar_vimeo(id_):
+    def _fn(d):
+        antes = len(d['vimeo'])
+        d['vimeo'] = [v for v in d['vimeo'] if v['id'] != str(id_)]
+        if len(d['vimeo']) == antes:
+            raise ErrorSala('Ese video de Vimeo ya no existe.')
+    _actualizar(_fn)
+
+
 # ── Latido (mini PC) ──────────────────────────────────────────────────────
 
 def _limpiar_ruta_video(ruta):
     """'Humor/clip 1.mp4' -> igual, si es valida. Cualquier otra cosa -> ''.
     Sin barras extra, sin '..', solo las dos carpetas conocidas."""
     ruta = str(ruta or '').replace('\\', '/').strip()
+    if re.fullmatch(r'Vimeo/\d{5,12}', ruta):     # lo que esta pasando puede ser de Vimeo
+        return ruta
     if len(ruta) > MAX_LARGO_NOMBRE or '..' in ruta:
         return ''
     partes = ruta.split('/')
@@ -365,8 +458,11 @@ def registrar_latido(datos):
     reproduciendo = _limpiar_ruta_video(datos.get('reproduciendo'))
     ultima_copia = str(datos.get('ultima_copia') or '')[:40]
 
+    fallidos = [str(x) for x in (datos.get('vimeo_fallidos') or [])[:MAX_VIMEO]
+                if re.fullmatch(r'\d{5,12}', str(x))]
+
     tele = {'visto': fechas.ahora_chile().strftime('%Y-%m-%d %H:%M:%S'),
             'videos': videos, 'reproduciendo': reproduciendo,
-            'ultima_copia': ultima_copia}
+            'ultima_copia': ultima_copia, 'vimeo_fallidos': fallidos}
     _actualizar(lambda d: d.__setitem__('tele', tele))
     return {'ok': True, 'videos': len(videos)}
