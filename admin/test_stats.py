@@ -18,7 +18,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from datetime import date
+from datetime import date, timedelta
 
 _TMP = Path(tempfile.mkdtemp(prefix='stats_test_'))
 os.environ['STATS_PATH'] = str(_TMP / 'agendamientos.jsonl')
@@ -59,8 +59,12 @@ class TestConcurrencia(unittest.TestCase):
     def test_eliminar_no_pisa_una_reserva_que_entra_en_el_medio(self):
         """El caso real: el panel borra una reserva de prueba justo cuando un
         paciente agenda. Antes, el read-modify-write sin lock se comia la nueva."""
-        stats.registrar({'doctor_nombre': 'viejo', 'motivo_label': 'control'})
-        ts_a_borrar = stats._leer()[0]['ts']
+        # Con hora de ayer: eliminar() borra por 'ts' (precision de segundos), y si la
+        # vieja nace en el mismo segundo que las nuevas se las lleva sin que haya carrera.
+        ts_a_borrar = (fechas.ahora_chile_aware() - timedelta(days=1)).isoformat(timespec='seconds')
+        stats.STATS_PATH.write_text(json.dumps(
+            {'doctor_nombre': 'viejo', 'motivo_label': 'control', 'ts': ts_a_borrar}) + '\n',
+            encoding='utf-8')
 
         listo = threading.Event()
         resultados = {}
@@ -82,6 +86,7 @@ class TestConcurrencia(unittest.TestCase):
         registros = stats._leer()
         nuevos = [r for r in registros if r.get('doctor_nombre', '').startswith('nuevo')]
         self.assertEqual(len(nuevos), 30, 'no se puede perder ninguna reserva nueva')
+        self.assertEqual(resultados['eliminados'], 1, 'solo se borra la vieja')
 
     def test_escritura_atomica_no_deja_archivo_corrupto(self):
         """Cada linea del archivo debe seguir siendo JSON valido tras un eliminar."""
