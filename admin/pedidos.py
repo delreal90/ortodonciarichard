@@ -9,6 +9,8 @@ Vive encima de compras.py (misma base, misma tabla `pendientes_compra`) y agrega
     `volver_a_pendiente`, `marcar_llegado`).
   - Agrupar lo pendiente por proveedor con el correo o el carrito armado (`tablero`).
   - La sección «Compras pendientes» del correo diario del Dr. Alberto (`resumen_html`).
+  - «Pedir insumos»: el catálogo que ve quien pide, sus pedidos y lo que no está en la
+    lista (`catalogo`, `mios`, `pedir_libre`). Reemplaza al chat.
 
 ⚠️ Este módulo NO envía correos a proveedores ni paga: deja todo armado para que una
 persona lo confirme.
@@ -30,6 +32,7 @@ FACTURACION = ('Clínica de Ortodoncia Cristián Richard Ltda.', '79.609.080-4',
 URL_SITIO = 'https://ortodonciarichard.onrender.com/compras'
 DIAS_COMPRADOS = 30          # cuánto se muestra lo ya comprado en el seguimiento
 DIAS_PEDIDO_ATRASADO = 10    # un pedido sin llegar después de esto se destaca
+DIAS_MIS_PEDIDOS = 60        # hasta cuándo ve cada persona lo que pidió
 MAX_LINEAS = 80              # tope de una lista pegada
 MAX_FILAS_CORREO = 25
 
@@ -230,7 +233,20 @@ def _filas(estados, desde=None):
         if desde:
             q += ' AND substr(pc.resuelto,1,10)>=?'
             vals.append(desde)
-        return compras._rows(con.execute(q + ' ORDER BY pc.creado, pc.id', vals))
+        filas = compras._rows(con.execute(q + ' ORDER BY pc.creado, pc.id', vals))
+        quien = {}
+        for r in con.execute(
+                'SELECT l.*, u.nombre FROM pedidos_personas l JOIN pendientes_compra pc ON pc.id=l.pendiente_id '
+                'LEFT JOIN usuarios u ON u.id=l.usuario_id '
+                f'WHERE l.anulado=0 AND pc.estado IN ({",".join("?" * len(estados))}) ORDER BY l.id',
+                list(estados)):
+            quien.setdefault(r['pendiente_id'], []).append(
+                {k: r[k] for k in ('id', 'nombre', 'cantidad', 'urgente', 'nota', 'texto', 'creado')}
+                | {'foto': bool(r['foto'])})
+        for f in filas:
+            f['personas'] = quien.get(f['id'], [])
+            f['urgente'] = any(p['urgente'] for p in f['personas'])
+        return filas
     finally:
         con.close()
 
@@ -240,6 +256,17 @@ def ya_pedidos(producto_ids):
     ids = {str(i) for i in producto_ids}
     return [{'producto': p['producto_nombre'], 'pedido_en': (p['pedido_en'] or '')[:10]}
             for p in _filas(('pedido',)) if str(p['producto_id']) in ids]
+
+
+def _en_clp(item):
+    return round(item['precio_unitario'] * ((item['tipo_cambio'] or 1) if item['moneda'] != 'CLP' else 1))
+
+
+def _dias(fecha, hoy):
+    try:
+        return (hoy - date.fromisoformat((fecha or '')[:10])).days
+    except ValueError:
+        return 0
 
 
 def _enriquecer(filas):
@@ -280,16 +307,12 @@ def _enriquecer(filas):
         # El precio de ESE proveedor si existe; si no, el último de cualquiera.
         ref = next((h for h in reversed(hist) if h['proveedor_id'] == pid), None) or \
             (hist[-1] if hist else None)
-        tc = (ref['tipo_cambio'] or 1) if ref and ref['moneda'] != 'CLP' else 1
-        f['precio_ref'] = round(ref['precio_unitario'] * tc) if ref and ref['precio_unitario'] else None
+        f['precio_ref'] = _en_clp(ref) if ref and ref['precio_unitario'] else None
         f['precio_fecha'] = ref['fecha'] if f['precio_ref'] else None
         e = enl.get((f['producto_id'], pid)) or {}
         f['url'], f['codigo'] = e.get('url') or '', e.get('codigo') or ''
         base = f['pedido_en'] if f['estado'] == 'pedido' else f['creado']
-        try:
-            f['dias'] = (hoy - date.fromisoformat((base or '')[:10])).days
-        except ValueError:
-            f['dias'] = 0
+        f['dias'] = _dias(base, hoy)
         f['atrasado'] = f['estado'] == 'pedido' and f['dias'] >= DIAS_PEDIDO_ATRASADO
     return filas
 
@@ -325,7 +348,8 @@ def editar(pend_id, campos):
             cant = float(campos['cantidad'] or 0)
             if not (0 < cant < 1e6):
                 raise ValueError('La cantidad tiene que ser mayor que cero')
-            con.execute('UPDATE pendientes_compra SET cantidad_sugerida=? WHERE id=?', (cant, pend_id))
+            con.execute('UPDATE pendientes_compra SET cantidad_sugerida=?, sin_cantidad=0 WHERE id=?',
+                        (cant, pend_id))
         if 'nota' in campos:
             con.execute('UPDATE pendientes_compra SET nota=? WHERE id=?',
                         (compras._norm(campos['nota'])[:300], pend_id))
@@ -389,6 +413,203 @@ def marcar_llegado(pend_id):
         if not cur.rowcount:
             raise ValueError('Esa solicitud ya no está activa')
         con.commit()
+    finally:
+        con.close()
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PEDIR INSUMOS: lo que usa cada persona, sin pasar por el chat
+# ══════════════════════════════════════════════════════════════════════════════
+
+def catalogo(con_precios=False):
+    """El catálogo para elegir, con la última compra de cada insumo y si ya está pedido.
+    ⚠️ `con_precios` solo para quien ya ve las compras; los proveedores confidenciales y las
+    compras de administración no salen nunca (mismo filtro que `_enriquecer`)."""
+    filtro, extra = compras._filtro_visible('operacion')
+    activos = {f['producto_id']: f for f in _filas(('pendiente', 'pedido'))}
+    con = compras._conn()
+    try:
+        prods = con.execute('SELECT * FROM productos WHERE archivado=0 ORDER BY nombre').fetchall()
+        ult, veces = {}, {}
+        for r in con.execute(
+                'SELECT i.producto_id, i.cantidad, i.precio_unitario, i.marca, c.fecha, c.moneda, '
+                'c.tipo_cambio, pr.nombre AS proveedor FROM compra_items i '
+                'JOIN compras c ON c.id=i.compra_id LEFT JOIN proveedores pr ON pr.id=c.proveedor_id '
+                'LEFT JOIN categorias cat ON cat.id=c.categoria_id WHERE 1=1' + filtro +
+                ' ORDER BY c.fecha, c.id', extra):
+            ult[r['producto_id']] = r
+            veces[r['producto_id']] = veces.get(r['producto_id'], 0) + 1
+        # El stock solo dice algo si alguien lo lleva: casi todo el catálogo está en 0
+        # porque nunca se contó, no porque se haya acabado.
+        contados = {r['producto_id'] for r in con.execute(
+            'SELECT DISTINCT producto_id FROM movimientos_stock')}
+    finally:
+        con.close()
+    hoy = compras.ahora_cl().date()
+    out = []
+    for p in prods:
+        u, a = ult.get(p['id']), activos.get(p['id'])
+        ultima = None
+        if u:
+            ultima = {'fecha': u['fecha'], 'proveedor': u['proveedor'], 'cantidad': u['cantidad'],
+                      'marca': u['marca'] or ''}
+            if con_precios and u['precio_unitario']:
+                ultima['precio'] = _en_clp(u)
+        out.append({
+            'id': p['id'], 'nombre': p['nombre'], 'unidad': p['unidad'],
+            'categoria': (p['categoria_prod'] or '').strip(), 'veces': veces.get(p['id'], 0),
+            'stock': p['stock_actual'] if p['stock_actual'] or p['id'] in contados else None,
+            'ultima': ultima,
+            'activo': a and {
+                'estado': a['estado'], 'cantidad': None if a['sin_cantidad'] else a['cantidad_sugerida'],
+                'personas': [x['nombre'] for x in a['personas'] if x['nombre']],
+                'dias': _dias(a['pedido_en'] if a['estado'] == 'pedido' else a['creado'], hoy)}})
+    return out
+
+
+def _linea(con, linea_id):
+    r = con.execute('SELECT * FROM pedidos_personas WHERE id=? AND anulado=0', (linea_id,)).fetchone()
+    if not r:
+        raise ValueError('Ese pedido ya no está activo')
+    return r
+
+
+def pedir_libre(usuario_id, texto, cantidad=None, urgente=False, nota='', foto=None):
+    """Pide algo que no está en el catálogo. Queda a la espera de que quien compra lo asocie
+    a un producto (`asociar`) o avise que no se comprará (`descartar`)."""
+    texto = compras._norm(texto)[:200]
+    if len(texto) < 3:
+        raise ValueError('Escribe qué necesitas')
+    con = compras._conn()
+    try:
+        cur = con.execute(
+            'INSERT INTO pedidos_personas(usuario_id,cantidad,urgente,nota,texto,foto,creado) '
+            'VALUES(?,?,?,?,?,?,?)',
+            (usuario_id, compras._cant_pedida(cantidad), 1 if urgente else 0,
+             compras._norm(nota)[:300], texto, foto, _ahora()))
+        con.commit()
+        return cur.lastrowid
+    finally:
+        con.close()
+
+
+def libres():
+    """Lo pedido que no está en el catálogo y nadie ha revisado. Lo urgente primero."""
+    con = compras._conn()
+    try:
+        filas = compras._rows(con.execute(
+            'SELECT l.*, u.nombre AS solicitante FROM pedidos_personas l '
+            'LEFT JOIN usuarios u ON u.id=l.usuario_id WHERE l.pendiente_id IS NULL '
+            'AND l.anulado=0 AND l.descartado IS NULL ORDER BY l.urgente DESC, l.id'))
+    finally:
+        con.close()
+    hoy = compras.ahora_cl().date()
+    for f in filas:
+        f['dias'], f['foto'] = _dias(f['creado'], hoy), bool(f['foto'])
+    return filas
+
+
+def _libre(con, linea_id):
+    r = _linea(con, linea_id)
+    if r['pendiente_id'] or r['descartado']:
+        raise ValueError('Ese pedido ya fue revisado')
+    return r
+
+
+def asociar(linea_id, producto_id):
+    """Une algo pedido con texto libre a un producto del catálogo, sin perder quién lo pidió."""
+    producto_id = int(producto_id or 0)
+    if not compras.obtener_producto(producto_id):
+        raise ValueError('Elige el producto')
+    sugerida = compras.sugerir_cantidad(producto_id)['cantidad'] or 1
+    con = compras._conn()
+    try:
+        con.execute('BEGIN IMMEDIATE')
+        l = _libre(con, linea_id)
+        activa = con.execute("SELECT * FROM pendientes_compra WHERE producto_id=? AND estado IN "
+                             "('pedido','pendiente') ORDER BY estado='pendiente'", (producto_id,)).fetchone()
+        if not activa:
+            pend = compras._sumar_a_pendiente(con, producto_id, l['cantidad'], sugerida, l['usuario_id'],
+                                              'manual', '', _ahora())
+        else:
+            pend = activa['id']
+            if activa['estado'] == 'pendiente':
+                compras._mover_cantidad(con, activa, 0, l['cantidad'])
+        con.execute('UPDATE pedidos_personas SET pendiente_id=? WHERE id=?', (pend, linea_id))
+        con.commit()
+    finally:
+        con.close()
+
+
+def descartar(linea_id, motivo):
+    """No se comprará. El motivo es obligatorio: lo lee quien lo pidió."""
+    motivo = compras._norm(motivo)[:200]
+    if not motivo:
+        raise ValueError('Escribe el motivo: lo verá quien lo pidió')
+    con = compras._conn()
+    try:
+        con.execute('BEGIN IMMEDIATE')
+        _libre(con, linea_id)
+        con.execute('UPDATE pedidos_personas SET descartado=? WHERE id=?', (motivo, linea_id))
+        con.commit()
+    finally:
+        con.close()
+
+
+def anular(linea_id, usuario_id):
+    """Una persona retira LO SUYO. Lo que pidieron otros del mismo insumo sigue en pie."""
+    con = compras._conn()
+    try:
+        con.execute('BEGIN IMMEDIATE')
+        l = _linea(con, linea_id)
+        if l['usuario_id'] != usuario_id:
+            raise ValueError('Solo puedes retirar tus propios pedidos')
+        if l['descartado']:
+            raise ValueError('Ese pedido ya fue revisado')
+        con.execute('UPDATE pedidos_personas SET anulado=1 WHERE id=?', (linea_id,))
+        if l['pendiente_id']:
+            pend = con.execute('SELECT * FROM pendientes_compra WHERE id=?', (l['pendiente_id'],)).fetchone()
+            if pend['estado'] != 'pendiente':
+                raise ValueError('Ya se pidió al proveedor: avísale a quien compra')
+            if con.execute('SELECT 1 FROM pedidos_personas WHERE pendiente_id=? AND anulado=0',
+                           (pend['id'],)).fetchone():
+                compras._mover_cantidad(con, pend, l['cantidad'] or 0, None)
+            else:
+                con.execute("UPDATE pendientes_compra SET estado='cancelado', resuelto=? WHERE id=?",
+                            (_ahora(), pend['id']))
+        con.commit()
+    finally:
+        con.close()
+
+
+def mios(usuario_id):
+    """Los pedidos de una persona y en qué van. Sin precios ni proveedores."""
+    desde = (compras.ahora_cl().date() - timedelta(days=DIAS_MIS_PEDIDOS)).isoformat()
+    con = compras._conn()
+    try:
+        filas = compras._rows(con.execute(
+            'SELECT l.id, l.pendiente_id, l.cantidad, l.urgente, l.nota, l.texto, l.descartado, l.creado, '
+            'pc.estado, pc.producto_id, pc.pedido_en, pc.resuelto, p.nombre AS producto, p.unidad '
+            'FROM pedidos_personas l LEFT JOIN pendientes_compra pc ON pc.id=l.pendiente_id '
+            'LEFT JOIN productos p ON p.id=pc.producto_id WHERE l.usuario_id=? AND l.anulado=0 AND ('
+            "substr(l.creado,1,10)>=? OR pc.estado IN ('pendiente','pedido') OR "
+            '(l.pendiente_id IS NULL AND l.descartado IS NULL)) ORDER BY l.id DESC', (usuario_id, desde)))
+    finally:
+        con.close()
+    for f in filas:
+        if not f.pop('pendiente_id'):
+            f['estado'] = 'descartado' if f['descartado'] else 'por_revisar'
+        elif f['estado'] == 'comprado' and f['pedido_en']:
+            f['estado'] = 'llego'
+    return filas
+
+
+def foto_de(linea_id):
+    """(archivo, usuario_id) de la foto de un pedido, o None."""
+    con = compras._conn()
+    try:
+        r = con.execute('SELECT foto, usuario_id FROM pedidos_personas WHERE id=?', (linea_id,)).fetchone()
+        return (r['foto'], r['usuario_id']) if r and r['foto'] else None
     finally:
         con.close()
 
@@ -459,6 +680,8 @@ def tablero():
     """Todo lo que muestra la pestaña Solicitudes: por comprar (agrupado por proveedor,
     con su pedido armado), en camino y comprado hace poco."""
     pend = _enriquecer(_filas(('pendiente',)))
+    pend.sort(key=lambda f: not f['urgente'])        # lo urgente primero (orden estable)
+    sin_catalogo = libres()
     con = compras._conn()
     try:
         provs = {r['id']: dict(r) for r in con.execute('SELECT * FROM proveedores')}
@@ -478,9 +701,10 @@ def tablero():
             'total_ref': sum((f['precio_ref'] or 0) * f['cantidad_sugerida'] for f in items),
             'sin_precio': sum(1 for f in items if not f['precio_ref']),
             'asunto': asunto, 'cuerpo': cuerpo, 'carrito': carrito(items) if pid else None})
-    out.sort(key=lambda g: (g['proveedor_id'] is None, -len(g['items']), g['proveedor'] or ''))
+    out.sort(key=lambda g: (not any(f['urgente'] for f in g['items']), g['proveedor_id'] is None,
+                            -len(g['items']), g['proveedor'] or ''))
     desde = (compras.ahora_cl().date() - timedelta(days=DIAS_COMPRADOS)).isoformat()
-    return {'grupos': out, 'n_pendientes': len(pend),
+    return {'grupos': out, 'n_pendientes': len(pend) + len(sin_catalogo), 'libres': sin_catalogo,
             'pedidos': _enriquecer(_filas(('pedido',))),
             'comprados': _enriquecer(_filas(('comprado',), desde))[::-1]}
 
@@ -516,10 +740,19 @@ def _hace(n):
 def resumen():
     """Lo pendiente y lo pedido, con el HTML ya hecho para pegar en el correo diario."""
     pend, ped = _enriquecer(_filas(('pendiente',))), _enriquecer(_filas(('pedido',)))
+    # Lo que no está en el catálogo también es algo por comprar.
+    pend += [{'producto_nombre': l['texto'], 'cantidad_sugerida': l['cantidad'] or 0, 'unidad': 'unidad',
+              'sin_cantidad': l['cantidad'] is None, 'proveedor': None, 'estado': 'pendiente',
+              'dias': l['dias'], 'urgente': bool(l['urgente'])} for l in libres()]
+    pend.sort(key=lambda f: not f['urgente'])
     return {'pendientes': len(pend), 'pedidos': len(ped), 'html': resumen_html(pend, ped),
             'items': [{'producto': f['producto_nombre'], 'cantidad': _cant_txt(f),
-                       'proveedor': f['proveedor'], 'estado': f['estado'], 'dias': f['dias']}
+                       'proveedor': f['proveedor'], 'estado': f['estado'], 'dias': f['dias'],
+                       'urgente': f['urgente']}
                       for f in pend + ped]}
+
+
+URGENTE_HTML = ' <b style="color:#c53030;font-size:12px;">URGENTE</b>'
 
 
 def resumen_html(pend, ped):
@@ -529,8 +762,9 @@ def resumen_html(pend, ped):
 
     def tabla(filas, col, tardio):
         cuerpo = ''.join(
-            f'<tr><td style="{td}">{escape(f["producto_nombre"])}</td>'
-            f'<td style="{td}">{escape(_cant_txt(f))}</td>'
+            f'<tr><td style="{td}">{escape(f["producto_nombre"])}'
+            f'{URGENTE_HTML if f.get("urgente") else ""}</td>'
+            f'<td style="{td}">{"Queda poco" if f.get("sin_cantidad") else escape(_cant_txt(f))}</td>'
             f'<td style="{td}">{escape(f["proveedor"] or "Por definir")}</td>'
             f'<td style="{td}{"color:#c05621;font-weight:700;" if tardio(f) else "color:#4a5568;"}">'
             f'{_hace(f["dias"])}</td></tr>' for f in filas[:MAX_FILAS_CORREO])

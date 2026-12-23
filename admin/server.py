@@ -7689,6 +7689,35 @@ def compras_me():
     return jsonify({'ok': True, 'usuario': _con_caps(u)})
 
 
+# ── QR para pedir insumos (admin) ──────────────────────────────────────────────
+# El QR abre /compras#qr=<token>: va después del # para que no llegue a los registros del
+# servidor. Es una sesión que solo puede pedir (compras.usuario_por_sesion lo exige).
+
+@app.route('/api/compras/qr-pedir', methods=['GET', 'POST'])
+def compras_qr_pedir():
+    """GET: áreas con su QR. POST {nombre} crea un área · {id} le da un QR nuevo y anula el
+    anterior."""
+    _, err = _require_compras('admin')
+    if err:
+        return err
+    if request.method == 'POST':
+        d = request.json or {}
+        try:
+            if d.get('id'):
+                _compras.renovar_qr(int(d['id']))
+            else:
+                _compras.crear_area_qr(d.get('nombre'))
+        except (ValueError, TypeError) as e:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+    import segno
+    areas = [{'id': a['id'], 'nombre': a['nombre'],
+              'qr': a['token'] and segno.make(f"{_pedidos.URL_SITIO}#qr={a['token']}", error='m')
+              .svg_data_uri(scale=8, border=2)} for a in _compras.listar_qr_pedir()]
+    resp = jsonify({'ok': True, 'areas': areas})
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
 # ── Usuarios (admin) ───────────────────────────────────────────────────────────
 
 @app.route('/api/compras/usuarios', methods=['GET'])
@@ -8864,7 +8893,7 @@ def compras_solicitudes_sugerencias():
 @app.route('/api/compras/solicitudes/sugerir', methods=['GET'])
 def compras_solicitudes_sugerir():
     """Sugiere una cantidad para UN producto, según su consumo/historial."""
-    _, err = _require_compras('solicitar')
+    _, err = _require_compras('pedir')
     if err:
         return err
     pid = request.args.get('producto_id')
@@ -8882,7 +8911,7 @@ def compras_solicitudes_crear():
     try:
         ya = _pedidos.ya_pedidos([i.get('producto_id') for i in d.get('items') or []])
         n = _compras.crear_solicitud(d.get('items', []), u['id'], d.get('nota', ''))
-    except ValueError as e:
+    except (ValueError, TypeError) as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
     if n:
         _notificar_solicitud_admins(u, d.get('items', []))
@@ -8890,7 +8919,9 @@ def compras_solicitudes_crear():
 
 @app.route('/api/compras/solicitudes/cancelar', methods=['POST'])
 def compras_solicitudes_cancelar():
-    _, err = _require_compras('solicitar')
+    """Quita un pendiente entero, con lo que pidieron todos. Cada persona retira lo suyo
+    con `pedir/anular`."""
+    _, err = _require_compras('registrar')
     if err:
         return err
     _compras.cancelar_pendiente((request.json or {}).get('id'))
@@ -8920,7 +8951,8 @@ def compras_pedidos():
 
 @app.route('/api/compras/pedidos/<accion>', methods=['POST'])
 def compras_pedidos_accion(accion):
-    """editar {id, ...campos} · marcar {ids} · pendiente {id} · llegado {id}"""
+    """editar {id, ...campos} · marcar {ids} · pendiente {id} · llegado {id}
+    asociar {id, producto_id} · descartar {id, motivo} (lo pedido fuera del catálogo)"""
     u, err = _require_compras('registrar')
     if err:
         return err
@@ -8935,11 +8967,112 @@ def compras_pedidos_accion(accion):
             _pedidos.volver_a_pendiente(int(d.get('id') or 0))
         elif accion == 'llegado':
             _pedidos.marcar_llegado(int(d.get('id') or 0))
+        elif accion == 'asociar':
+            _pedidos.asociar(int(d.get('id') or 0), d.get('producto_id'))
+        elif accion == 'descartar':
+            _pedidos.descartar(int(d.get('id') or 0), d.get('motivo'))
         else:
             return jsonify({'ok': False, 'error': 'Acción desconocida'}), 404
     except (ValueError, TypeError) as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
     return jsonify({'ok': True})
+
+# «Pedir insumos»: lo único que ve el rol `pedidos`. Nada de acá devuelve un precio a quien
+# no tenga `compras_ver`.
+
+@app.route('/api/compras/pedir/catalogo', methods=['GET'])
+def compras_pedir_catalogo():
+    u, err = _require_compras('pedir')
+    if err:
+        return err
+    return jsonify({'ok': True, 'productos': _pedidos.catalogo(
+        con_precios=_compras.tiene_cap(u['rol'], 'compras_ver'))})
+
+@app.route('/api/compras/pedir/mios', methods=['GET'])
+def compras_pedir_mios():
+    u, err = _require_compras('pedir')
+    if err:
+        return err
+    return jsonify({'ok': True, 'pedidos': _pedidos.mios(u['id'])})
+
+@app.route('/api/compras/pedir', methods=['POST'])
+def compras_pedir():
+    """{producto_id, cantidad?, urgente?, nota?}. Solo lo urgente avisa por correo: lo demás
+    sale en el resumen diario (un correo por cada insumo no lo leería nadie)."""
+    u, err = _require_compras('pedir')
+    if err:
+        return err
+    d = request.json or {}
+    try:
+        ya = _pedidos.ya_pedidos([d.get('producto_id')])
+        n = _compras.crear_solicitud([d], u['id'])
+    except (ValueError, TypeError) as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    if n and d.get('urgente'):
+        p = _compras.obtener_producto(d.get('producto_id')) or {}
+        _notificar_pedido_urgente(u, p.get('nombre'), d.get('cantidad'), d.get('nota'))
+    return jsonify({'ok': True, 'n': n, 'ya_pedidos': ya})
+
+@app.route('/api/compras/pedir/libre', methods=['POST'])
+def compras_pedir_libre():
+    """Algo que no está en el catálogo. Formulario con texto y, si se quiere, una foto."""
+    u, err = _require_compras('pedir')
+    if err:
+        return err
+    d, f, nombre = request.form, request.files.get('foto'), None
+    urgente = d.get('urgente') == '1'
+    if f:
+        ext = os.path.splitext(f.filename or '')[1].lower()
+        if ext not in ('.jpg', '.jpeg', '.png', '.webp'):
+            return jsonify({'ok': False, 'error': 'La foto tiene que ser JPG, PNG o WEBP'}), 400
+        nombre = f"pedido-{_compras.ahora_cl().strftime('%Y%m%d')}-{secrets.token_hex(8)}{ext}"
+    try:
+        lid = _pedidos.pedir_libre(u['id'], d.get('texto'), d.get('cantidad'), urgente,
+                                   d.get('nota'), nombre)
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    if f:
+        _compras.FOTOS_DIR.mkdir(parents=True, exist_ok=True)
+        f.save(str(_compras.FOTOS_DIR / nombre))
+    if urgente:
+        _notificar_pedido_urgente(u, d.get('texto'), d.get('cantidad'), d.get('nota'))
+    return jsonify({'ok': True, 'id': lid})
+
+@app.route('/api/compras/pedir/anular', methods=['POST'])
+def compras_pedir_anular():
+    u, err = _require_compras('pedir')
+    if err:
+        return err
+    try:
+        _pedidos.anular(int((request.json or {}).get('id') or 0), u['id'])
+    except (ValueError, TypeError) as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    return jsonify({'ok': True})
+
+@app.route('/api/compras/pedir/foto/<int:lid>', methods=['GET'])
+def compras_pedir_foto(lid):
+    """La foto de un pedido: la ve quien lo pidió y quien compra."""
+    u, err = _require_compras('pedir')
+    if err:
+        return err
+    foto = _pedidos.foto_de(lid)
+    if not foto or (foto[1] != u['id'] and not _compras.tiene_cap(u['rol'], 'solicitar')):
+        return jsonify({'ok': False, 'error': 'No encontrado'}), 404
+    return send_from_directory(str(_compras.FOTOS_DIR), foto[0])
+
+def _notificar_pedido_urgente(usuario, que, cantidad, nota):
+    """Aviso inmediato a la clínica. Best-effort: el pedido ya quedó guardado."""
+    try:
+        from html import escape
+        cuerpo = (f"<p style='margin:0 0 12px;font-size:16px;'><b>{escape(str(que or ''))}</b></p>"
+                  f"<p style='margin:0 0 12px;'>Cantidad: {escape(str(cantidad or 'queda poco, sin cantidad'))}</p>"
+                  + (f"<p style='margin:0 0 12px;'>Nota: {escape(str(nota)[:300])}</p>" if nota else '') +
+                  f"<p style='margin:0 0 12px;'>Lo pidió {escape(usuario.get('nombre') or '')}.</p>"
+                  f"<p style='margin:0;'><a href='{_pedidos.URL_SITIO}#solicitudes'>Ver en Compras</a></p>")
+        notify._enviar_email_recepcion('🔴 Insumo urgente', notify._email_layout('Insumo urgente', cuerpo))
+    except Exception as e:
+        print('[compras] no se pudo avisar el pedido urgente:', e)
+
 
 @app.route('/api/compras/pendientes/resumen', methods=['GET'])
 def compras_pendientes_resumen():
@@ -8954,23 +9087,23 @@ def _notificar_solicitud_admins(usuario, items):
     """Notifica a los administradores (correo de la clínica) que hay una nueva solicitud
     de compra. Best-effort: si el SMTP no está configurado, no rompe nada."""
     try:
-        import notify
+        from html import escape
         prods = _compras.listar_productos()
         by_id = {p['id']: p for p in prods}
         filas = ''
         for it in (items or []):
             p = by_id.get(it.get('producto_id'), {})
-            filas += (f"<tr><td style='padding:6px 10px'>{p.get('nombre', '—')}</td>"
-                      f"<td style='padding:6px 10px'>{it.get('cantidad', '')} {p.get('unidad', '')}</td></tr>")
-        html = (f"<h2>Nueva solicitud de compra</h2>"
-                f"<p>Solicitada por <b>{usuario.get('nombre', '')}</b> "
-                f"({usuario.get('email', '')}).</p>"
+            filas += (f"<tr><td style='padding:6px 10px'>{escape(p.get('nombre') or '—')}</td>"
+                      f"<td style='padding:6px 10px'>{escape(str(it.get('cantidad') or 'Queda poco'))} "
+                      f"{escape(p.get('unidad') or '')}</td></tr>")
+        html = (f"<p>Solicitada por <b>{escape(usuario.get('nombre') or '')}</b>.</p>"
                 f"<table style='border-collapse:collapse'>"
                 f"<tr><th style='text-align:left;padding:6px 10px'>Producto</th>"
                 f"<th style='text-align:left;padding:6px 10px'>Cantidad sugerida</th></tr>"
                 f"{filas}</table>"
                 f"<p>Revísala en el sistema de compras → pestaña «Solicitudes».</p>")
-        notify._enviar_email_recepcion('🛒 Nueva solicitud de compra', html)
+        notify._enviar_email_recepcion('🛒 Nueva solicitud de compra',
+                                       notify._email_layout('Nueva solicitud de compra', html))
     except Exception as e:
         print('[compras] no se pudo notificar solicitud:', e)
 

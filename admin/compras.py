@@ -78,6 +78,7 @@ FOTOS_DIR = Path(os.environ.get('COMPRAS_FOTOS_DIR', _BASE_DIR / 'compras_fotos'
 #                  sus productos («Por detallar»).
 #   recurrentes  — la pestaña Recurrentes y crear/editar/cortar cargos mensuales.
 #   reportes     — ver reportes de gasto y exportar.
+#   pedir        — la pestaña «Pedir insumos»: pedir y ver lo propio, SIN precios.
 #   solicitar    — crear solicitudes de compra y ver pendientes.
 #   registrar    — ingresar compras/productos/proveedores/movimientos/códigos.
 #   admin        — usuarios, categorías, borrar compras.
@@ -87,17 +88,19 @@ FOTOS_DIR = Path(os.environ.get('COMPRAS_FOTOS_DIR', _BASE_DIR / 'compras_fotos'
 # El acceso al sitio de TAREAS (/tareas) NO sale de este rol: se asigna por separado en
 # `usuarios.rol_tareas` (ver ROLES_TAREAS y caps_de). Así una persona puede ser rol
 # Inventario en Compras y solo "personal" en Tareas, o no tener Compras y administrar Tareas.
-ROLES = ('admin', 'registro', 'inventario', 'solicitante', 'lectura', 'escaner', 'equipo')
+ROLES = ('admin', 'registro', 'inventario', 'solicitante', 'pedidos', 'lectura', 'escaner', 'equipo')
 CAPS = {
     'admin':       {'escanear', 'stock', 'compras_ver', 'historial', 'editar_compras',
-                    'recurrentes', 'reportes', 'solicitar', 'registrar', 'admin'},
+                    'recurrentes', 'reportes', 'pedir', 'solicitar', 'registrar', 'admin'},
     'registro':    {'escanear', 'stock', 'compras_ver', 'historial', 'editar_compras',
-                    'recurrentes', 'reportes', 'solicitar', 'registrar'},
+                    'recurrentes', 'reportes', 'pedir', 'solicitar', 'registrar'},
     # Inventario ve el Historial SOLO de lo operativo (`solo_operacion` lo filtra en el
     # servidor: nada de sueldos, PreviRed, SII ni proveedores 🔒) y no edita compras.
-    'inventario':  {'escanear', 'stock', 'compras_ver', 'historial', 'solicitar', 'registrar',
-                    'solo_operacion'},
-    'solicitante': {'escanear', 'stock', 'compras_ver', 'historial', 'solicitar'},
+    'inventario':  {'escanear', 'stock', 'compras_ver', 'historial', 'pedir', 'solicitar',
+                    'registrar', 'solo_operacion'},
+    'solicitante': {'escanear', 'stock', 'compras_ver', 'historial', 'pedir', 'solicitar'},
+    # El personal que solo pide insumos: nada de precios, historial ni pedidos ajenos.
+    'pedidos':     {'pedir'},
     'lectura':     {'stock', 'compras_ver', 'historial', 'reportes'},
     'escaner':     {'escanear'},
     # Sin acceso a Compras (personal que solo usa Tareas). El nombre interno se mantiene
@@ -132,6 +135,7 @@ ROLES_LABEL = {
     'registro': 'Registro (ingresa compras y stock)',
     'inventario': 'Inventario (stock e insumos; sin sueldos ni reportes)',
     'solicitante': 'Solicitante (ve, escanea, pide compras)',
+    'pedidos': 'Pide insumos (solo pide y ve lo suyo, sin precios)',
     'lectura': 'Lectura (solo ver)',
     'escaner': 'Escáner (solo escanear salidas)',
     'equipo': 'Sin acceso a Compras',
@@ -386,6 +390,8 @@ def init_db():
         con.executescript("""
         CREATE INDEX IF NOT EXISTS ix_pend_producto ON pendientes_compra(producto_id);
         CREATE INDEX IF NOT EXISTS ix_pend_estado   ON pendientes_compra(estado);
+        CREATE INDEX IF NOT EXISTS ix_pper_pend     ON pedidos_personas(pendiente_id);
+        CREATE INDEX IF NOT EXISTS ix_pper_usuario  ON pedidos_personas(usuario_id);
         CREATE INDEX IF NOT EXISTS ix_sus_activa    ON suscripciones(activa);
         CREATE INDEX IF NOT EXISTS ix_compras_sus   ON compras(suscripcion_id);
         CREATE INDEX IF NOT EXISTS ix_items_compra   ON compra_items(compra_id);
@@ -439,6 +445,35 @@ def _migrar(con):
             codigo       TEXT,
             PRIMARY KEY (producto_id, proveedor_id)
         )""")
+    # QR de «Pedir insumos»: una sesión sin vencimiento que solo sirve para pedir.
+    if 'qr' not in _cols('sesiones'):
+        con.execute('ALTER TABLE sesiones ADD COLUMN qr INTEGER NOT NULL DEFAULT 0')
+    # Quién pidió qué (2026-12-23): varias personas pueden pedir el mismo insumo. La fila
+    # de pendientes_compra es LO QUE SE COMPRA; cada línea de acá, lo que pidió una persona.
+    # cantidad NULL = «queda poco, que decida quien compra». pendiente_id NULL = algo que no
+    # está en el catálogo (texto y foto), a la espera de que alguien lo asocie.
+    if 'sin_cantidad' not in _cols('pendientes_compra'):
+        con.execute('ALTER TABLE pendientes_compra ADD COLUMN sin_cantidad INTEGER NOT NULL DEFAULT 0')
+    if not _cols('pedidos_personas'):
+        con.execute("""
+            CREATE TABLE pedidos_personas (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                pendiente_id INTEGER REFERENCES pendientes_compra(id) ON DELETE CASCADE,
+                usuario_id   INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+                cantidad     REAL,
+                urgente      INTEGER NOT NULL DEFAULT 0,
+                nota         TEXT,
+                texto        TEXT,
+                foto         TEXT,
+                descartado   TEXT,                         -- motivo, si no se comprará
+                anulado      INTEGER NOT NULL DEFAULT 0,   -- lo retiró quien lo pidió
+                creado       TEXT NOT NULL
+            )""")
+        # Lo que ya estaba pedido antes de existir esta tabla conserva a su solicitante.
+        con.execute("""
+            INSERT INTO pedidos_personas(pendiente_id,usuario_id,cantidad,nota,creado)
+            SELECT id,solicitado_por,cantidad_sugerida,nota,creado FROM pendientes_compra
+            WHERE estado IN ('pendiente','pedido')""")
     if 'marca' not in _cols('productos'):
         con.execute('ALTER TABLE productos ADD COLUMN marca TEXT')
     if 'marca' not in _cols('compra_items'):
@@ -693,7 +728,7 @@ def usuario_por_sesion(token):
     con = _conn()
     try:
         r = con.execute(
-            'SELECT u.id,u.email,u.nombre,u.rol,u.puesto,u.rol_tareas,s.expira '
+            'SELECT u.id,u.email,u.nombre,u.rol,u.puesto,u.rol_tareas,s.expira,s.qr '
             'FROM sesiones s JOIN usuarios u ON u.id=s.usuario_id '
             'WHERE s.token=? AND u.activo=1', (token,)).fetchone()
     finally:
@@ -703,17 +738,66 @@ def usuario_por_sesion(token):
     if r['expira'] < ahora_cl().isoformat(timespec='seconds'):
         cerrar_sesion(token)
         return None
+    if r['qr'] and r['rol'] != 'pedidos':
+        return None          # si a la cuenta le dan otro rol, el papel pegado no lo hereda
     return {'id': r['id'], 'email': r['email'], 'nombre': r['nombre'], 'rol': r['rol'],
-            'puesto': r['puesto'] or '', 'rol_tareas': r['rol_tareas'] or ''}
+            'puesto': r['puesto'] or '', 'rol_tareas': '' if r['qr'] else r['rol_tareas'] or ''}
 
 
 def cerrar_sesion(token):
     con = _conn()
     try:
-        con.execute('DELETE FROM sesiones WHERE token=?', (token,))
+        # Un QR impreso no se cierra desde un celular: lo anula un administrador.
+        con.execute('DELETE FROM sesiones WHERE token=? AND qr=0', (token,))
         con.commit()
     finally:
         con.close()
+
+
+def listar_qr_pedir():
+    """Las cuentas que solo piden insumos, con el token de su QR (None si no tienen)."""
+    con = _conn()
+    try:
+        return _rows(con.execute(
+            "SELECT u.id, u.nombre, s.token FROM usuarios u "
+            "LEFT JOIN sesiones s ON s.usuario_id=u.id AND s.qr=1 "
+            "WHERE u.rol='pedidos' AND u.activo=1 ORDER BY u.id"))
+    finally:
+        con.close()
+
+
+def renovar_qr(usuario_id):
+    """Crea el QR de una cuenta y anula el anterior (sirve si el papel se perdió)."""
+    ahora = ahora_cl()
+    con = _conn()
+    try:
+        con.execute('BEGIN IMMEDIATE')
+        if not con.execute("SELECT 1 FROM usuarios WHERE id=? AND activo=1 AND rol='pedidos'",
+                           (usuario_id,)).fetchone():
+            raise ValueError('Solo una cuenta «Pide insumos» activa puede tener QR')
+        con.execute('DELETE FROM sesiones WHERE usuario_id=? AND qr=1', (usuario_id,))
+        token = secrets.token_urlsafe(16)          # 128 bits; corto para un QR fácil de leer
+        con.execute('INSERT INTO sesiones(token,usuario_id,expira,creado,qr) VALUES(?,?,?,?,1)',
+                    (token, usuario_id, '9999-12-31', ahora.isoformat(timespec='seconds')))
+        con.commit()
+        return token
+    finally:
+        con.close()
+
+
+def crear_area_qr(nombre):
+    """Cuenta de un área (Laboratorio, Clínica…) a la que se entra SOLO con su QR: la
+    clave es al azar y nadie la conoce."""
+    nombre = _norm(nombre)[:40]
+    base = re.sub(r'[^a-z0-9]+', '-', sin_tildes(nombre).lower()).strip('-')
+    if len(base) < 2:
+        raise ValueError('Escribe el nombre del área')
+    try:
+        uid = crear_usuario('qr-' + base, nombre, secrets.token_urlsafe(24), rol='pedidos')
+    except ValueError as e:
+        raise ValueError('Ya existe un QR con ese nombre' if 'Ya existe' in str(e) else str(e))
+    renovar_qr(uid)
+    return uid
 
 
 def listar_usuarios():
@@ -1151,7 +1235,14 @@ def fusionar_productos(origen_id, destino_id, usuario_id=None, forzar_unidad=Fal
             "SELECT id FROM pendientes_compra WHERE producto_id=? AND estado='pendiente' "
             "ORDER BY cantidad_sugerida DESC, id", (destino_id,)).fetchall()
         ahora = ahora_cl().isoformat(timespec='seconds')
-        for r in pend[1:]:
+        # Si uno de los dos ya venía en camino, ese manda: dejar además el pendiente haría
+        # pedirlo dos veces. Lo que pidió cada persona sigue a la fila que queda.
+        pedido = con.execute("SELECT id FROM pendientes_compra WHERE producto_id=? AND "
+                             "estado='pedido' ORDER BY id", (destino_id,)).fetchone()
+        queda = pedido or (pend[0] if pend else None)
+        for r in pend if pedido else pend[1:]:
+            con.execute('UPDATE pedidos_personas SET pendiente_id=? WHERE pendiente_id=?',
+                        (queda['id'], r['id']))
             con.execute("UPDATE pendientes_compra SET estado='cancelado', resuelto=?, "
                         "nota=COALESCE(nota,'') || ' (fusión de productos)' WHERE id=?",
                         (ahora, r['id']))
@@ -2346,43 +2437,87 @@ def productos_sugeridos(cobertura_dias=60):
     return out
 
 
+def _cant_pedida(v):
+    """Cantidad pedida, o None = «queda poco, que decida quien compra» (vacío o 0)."""
+    if v is None or v == '':
+        return None
+    v = float(v)
+    if not 0 <= v < 1e6:                 # también deja fuera nan
+        raise ValueError('La cantidad no es válida')
+    return v or None
+
+
 def crear_solicitud(items, usuario_id=None, nota=''):
-    """Registra una solicitud de compra. items: [{producto_id, cantidad, motivo?, nota?}].
-    Un producto pendiente = una fila. Si ya había un pendiente activo del mismo producto,
-    se actualiza (upsert) en vez de duplicar. Lo que ya está PEDIDO se salta: viene en
-    camino. Devuelve cuántos productos quedaron pendientes."""
-    items = items or []
+    """Registra lo que pide una persona. items: [{producto_id, cantidad, motivo?, nota?,
+    urgente?}]; sin cantidad = «queda poco».
+    Un producto pendiente = una fila que SUMA lo que pidió cada persona (pedidos_personas):
+    el segundo pedido no borra el primero. Si la misma persona lo pide de nuevo, corrige el
+    suyo. Lo que ya está PEDIDO se salta: viene en camino. Devuelve cuántos quedaron."""
+    items = [i for i in items or [] if i.get('producto_id')]
     if not items:
         raise ValueError('La solicitud no tiene productos')
+    # Fuera de la transacción: sugerir_cantidad abre su propia conexión.
+    items = [(int(i['producto_id']), _cant_pedida(i.get('cantidad')), i) for i in items]
+    sugeridas = {pid: sugerir_cantidad(pid)['cantidad'] or 1 for pid, c, _ in items if c is None}
     ahora = ahora_cl().isoformat(timespec='seconds')
     con = _conn()
     n = 0
     try:
-        for it in items:
-            pid = it.get('producto_id')
-            if not pid:
-                continue
-            cant = float(it.get('cantidad') or 0)
+        con.execute('BEGIN IMMEDIATE')
+        for pid, cant, it in items:
+            if not con.execute('SELECT 1 FROM productos WHERE id=? AND archivado=0', (pid,)).fetchone():
+                raise ValueError('Ese producto ya no está en el catálogo')
             if con.execute("SELECT 1 FROM pendientes_compra WHERE producto_id=? AND estado='pedido'",
                            (pid,)).fetchone():
                 continue
             motivo = it.get('motivo') if it.get('motivo') in ('manual', 'stock_bajo', 'reposicion') else 'manual'
-            nota_it = _norm(it.get('nota')) or _norm(nota)
-            ex = con.execute("SELECT id FROM pendientes_compra WHERE producto_id=? AND estado='pendiente'",
-                             (pid,)).fetchone()
-            if ex:
-                con.execute('UPDATE pendientes_compra SET cantidad_sugerida=?,nota=?,motivo=?,'
-                            'solicitado_por=?,creado=? WHERE id=?',
-                            (cant, nota_it, motivo, usuario_id, ahora, ex['id']))
+            nota_it = (_norm(it.get('nota')) or _norm(nota))[:300]
+            pend = _sumar_a_pendiente(con, pid, cant, sugeridas.get(pid), usuario_id, motivo, nota_it, ahora)
+            valores = (cant, 1 if it.get('urgente') else 0, nota_it)
+            mia = con.execute('SELECT id FROM pedidos_personas WHERE pendiente_id=? AND usuario_id IS ? '
+                              'AND anulado=0', (pend, usuario_id)).fetchone()
+            if mia:
+                con.execute('UPDATE pedidos_personas SET cantidad=?,urgente=?,nota=? WHERE id=?',
+                            valores + (mia['id'],))
             else:
-                con.execute('INSERT INTO pendientes_compra(producto_id,cantidad_sugerida,motivo,'
-                            'nota,estado,solicitado_por,creado) VALUES(?,?,?,?,?,?,?)',
-                            (pid, cant, motivo, nota_it, 'pendiente', usuario_id, ahora))
+                con.execute('INSERT INTO pedidos_personas(cantidad,urgente,nota,pendiente_id,usuario_id,'
+                            'creado) VALUES(?,?,?,?,?,?)', valores + (pend, usuario_id, ahora))
             n += 1
         con.commit()
     finally:
         con.close()
     return n
+
+
+def _sumar_a_pendiente(con, pid, cant, sugerida, usuario_id, motivo, nota, ahora):
+    """Deja `cant` sumada en la fila pendiente del producto (la crea si no hay) y devuelve
+    su id. Si esa persona ya había pedido, se reemplaza SU parte: la cantidad que ajustó
+    quien compra se respeta y solo se mueve la diferencia."""
+    ex = con.execute("SELECT * FROM pendientes_compra WHERE producto_id=? AND estado='pendiente'",
+                     (pid,)).fetchone()
+    if not ex:
+        return con.execute(
+            'INSERT INTO pendientes_compra(producto_id,cantidad_sugerida,sin_cantidad,motivo,nota,'
+            'estado,solicitado_por,creado) VALUES(?,?,?,?,?,?,?,?)',
+            (pid, sugerida if cant is None else cant, 1 if cant is None else 0, motivo, nota,
+             'pendiente', usuario_id, ahora)).lastrowid
+    antes = con.execute('SELECT cantidad FROM pedidos_personas WHERE pendiente_id=? AND usuario_id IS ? '
+                        'AND anulado=0', (ex['id'], usuario_id)).fetchone()
+    _mover_cantidad(con, ex, (antes and antes['cantidad']) or 0, cant)
+    return ex['id']
+
+
+def _mover_cantidad(con, pend, antes, ahora):
+    """Cambia en la fila la parte de una persona: `antes` -> `ahora` (None = sin cantidad)."""
+    if pend['sin_cantidad']:
+        total = ahora                    # lo que había era una sugerencia, no un pedido
+    else:
+        total = round((pend['cantidad_sugerida'] or 0) - antes + (ahora or 0), 4)
+    if total and total > 0:
+        con.execute('UPDATE pendientes_compra SET cantidad_sugerida=?, sin_cantidad=0 WHERE id=?',
+                    (total, pend['id']))
+    elif not pend['sin_cantidad']:
+        con.execute('UPDATE pendientes_compra SET sin_cantidad=1 WHERE id=?', (pend['id'],))
 
 
 def listar_pendientes(estado='pendiente'):
@@ -2401,8 +2536,10 @@ def listar_pendientes(estado='pendiente'):
 def contar_pendientes():
     con = _conn()
     try:
-        return con.execute("SELECT COUNT(*) AS n FROM pendientes_compra "
-                           "WHERE estado='pendiente'").fetchone()['n']
+        return con.execute(
+            "SELECT (SELECT COUNT(*) FROM pendientes_compra WHERE estado='pendiente') + "
+            "(SELECT COUNT(*) FROM pedidos_personas WHERE pendiente_id IS NULL AND anulado=0 "
+            " AND descartado IS NULL) AS n").fetchone()['n']
     finally:
         con.close()
 

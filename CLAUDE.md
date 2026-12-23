@@ -2068,6 +2068,32 @@ Misma tabla `pendientes_compra`, con un estado más: `pendiente` → **`pedido`*
   sección ya en HTML; la pega la rutina `revision-evoluciones` (Paso 4.11 de su runbook).
 - Pruebas: `test_pedidos.py`.
 
+### «Pedir insumos»: lo que reemplaza al chat (2026-12-23)
+Pestaña **🙋 Pedir insumos** (capacidad `pedir`), pensada para el celular. Enlace directo:
+`/compras#pedir`. Se elige del catálogo, con la última compra (fecha, proveedor, cantidad, marca)
+y la cantidad sugerida ya puestas, y se ve si alguien ya lo pidió o si viene en camino.
+- **Rol `pedidos`**: solo tiene `pedir`. Ve el catálogo y **lo suyo**. ⚠️ `pedidos.catalogo()` no
+  le entrega precios (`con_precios` solo con `compras_ver`) y nunca muestra proveedores
+  confidenciales. Una ruta nueva bajo `pedir` tiene que respetar lo mismo.
+- **`pedidos_personas`**: una línea por persona. `pendientes_compra` sigue siendo una fila por
+  producto (lo que se compra) y **suma** lo que pidió cada una; antes el segundo pedido borraba
+  al primero. Pedir de nuevo corrige solo lo propio. Lo que ajusta quien compra se respeta.
+- **«Queda poco»** = `cantidad` NULL; la fila queda con `sin_cantidad=1` y una sugerencia que
+  confirma quien compra.
+- **Fuera de catálogo**: línea con `pendiente_id` NULL, texto y foto. Quien compra la asocia a un
+  producto o la descarta con un motivo, que ve quien la pidió. Cuenta en el badge y en el correo.
+- **Urgente**: va primero, se marca en el correo diario y es lo único que avisa al momento.
+- Quitar un pendiente entero (`solicitudes/cancelar`) exige `registrar`; cada persona retira lo
+  suyo con `pedir/anular`, mientras no esté pedido.
+- El stock solo se muestra si alguien lo ha movido: casi todo el catálogo figura en 0 sin contar.
+- **QR por área** (Administración → «QR para pedir insumos»): Laboratorio, Clínica, Recepción o
+  la que se agregue. Es una cuenta `pedidos` con una fila en `sesiones` con `qr=1` que no vence;
+  la hoja impresa abre `/compras#qr=<token>`. ⚠️ `usuario_por_sesion` obliga a que un QR solo
+  sirva con el rol `pedidos` y sin Tareas, aunque después le cambien el rol a la cuenta.
+  «Cambiar QR» anula el impreso; el botón Salir no. El token no se guarda en el celular, para no
+  pisar la sesión de quien ya usa Compras ahí.
+- Pruebas: `TestPedirInsumos` y `TestRolPedidos` en `test_pedidos.py`.
+
 ### Cargos recurrentes con generación automática mensual (2026-07-09)
 Antes, "recurrente" era solo una etiqueta de `tipo_gasto` — cada mes había que ingresar
 la compra a mano. Ahora hay una tabla **plantilla** `suscripciones` (nombre, monto,
