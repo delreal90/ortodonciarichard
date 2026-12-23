@@ -370,7 +370,7 @@ def init_db():
             cantidad_sugerida REAL NOT NULL DEFAULT 0,
             motivo            TEXT,          -- manual | stock_bajo | reposicion
             nota              TEXT,
-            estado            TEXT NOT NULL DEFAULT 'pendiente',  -- pendiente | comprado | cancelado
+            estado            TEXT NOT NULL DEFAULT 'pendiente',  -- pendiente | pedido | comprado | cancelado
             solicitado_por    INTEGER REFERENCES usuarios(id),
             creado            TEXT NOT NULL,
             resuelto          TEXT,
@@ -419,6 +419,26 @@ def _migrar(con):
     # operación) y aun así su pago no lo debe ver quien lleva el inventario.
     if 'confidencial' not in _cols('proveedores'):
         con.execute('ALTER TABLE proveedores ADD COLUMN confidencial INTEGER NOT NULL DEFAULT 0')
+    # Pedidos (2026-12-23, ver pedidos.py): por dónde se le pide a cada proveedor, el
+    # estado 'pedido' de una solicitud y el enlace con que cada proveedor vende algo.
+    for col in ('email_pedido', 'whatsapp_pedido', 'web_pedido'):
+        if col not in _cols('proveedores'):
+            con.execute(f'ALTER TABLE proveedores ADD COLUMN {col} TEXT')
+    for col, ddl in (
+        ('proveedor_id', 'INTEGER REFERENCES proveedores(id) ON DELETE SET NULL'),
+        ('pedido_en', 'TEXT'),
+        ('pedido_por', 'INTEGER REFERENCES usuarios(id) ON DELETE SET NULL'),
+    ):
+        if col not in _cols('pendientes_compra'):
+            con.execute(f'ALTER TABLE pendientes_compra ADD COLUMN {col} {ddl}')
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS producto_proveedor (
+            producto_id  INTEGER NOT NULL REFERENCES productos(id) ON DELETE CASCADE,
+            proveedor_id INTEGER NOT NULL REFERENCES proveedores(id) ON DELETE CASCADE,
+            url          TEXT,
+            codigo       TEXT,
+            PRIMARY KEY (producto_id, proveedor_id)
+        )""")
     if 'marca' not in _cols('productos'):
         con.execute('ALTER TABLE productos ADD COLUMN marca TEXT')
     if 'marca' not in _cols('compra_items'):
@@ -886,7 +906,8 @@ def proveedor_confidencial(prov_id):
 
 
 def actualizar_proveedor(prov_id, **campos):
-    permit = {'nombre', 'rut', 'contacto', 'notas', 'archivado', 'confidencial'}
+    permit = {'nombre', 'rut', 'contacto', 'notas', 'archivado', 'confidencial',
+              'email_pedido', 'whatsapp_pedido', 'web_pedido'}
     banderas = {'archivado', 'confidencial'}
     sets, vals = [], []
     for k, v in campos.items():
@@ -900,6 +921,77 @@ def actualizar_proveedor(prov_id, **campos):
     try:
         con.execute(f'UPDATE proveedores SET {",".join(sets)} WHERE id=?', vals)
         con.commit()
+    finally:
+        con.close()
+
+
+# Todo lo que apunta a un proveedor. Una tabla nueva con `proveedor_id` va acá.
+_TABLAS_CON_PROVEEDOR = (('compras', 'compras'), ('recurrentes', 'suscripciones'),
+                         ('gastos_fijos', 'gastos_obligatorios'))
+
+
+def _uso_proveedor(con, prov_id):
+    return {k: con.execute(f'SELECT COUNT(*) AS n FROM {t} WHERE proveedor_id=?',
+                           (prov_id,)).fetchone()['n']
+            for k, t in _TABLAS_CON_PROVEEDOR}
+
+
+def uso_proveedor(prov_id):
+    """Cuántas cosas dependen de este proveedor (se muestra antes de eliminarlo)."""
+    con = _conn()
+    try:
+        return _uso_proveedor(con, prov_id)
+    finally:
+        con.close()
+
+
+def eliminar_proveedor(prov_id, destino_id=None, sin_proveedor=False):
+    """Borra un proveedor DE VERDAD (anotado mal o repetido). Los pagos nunca se borran:
+    si el proveedor tiene algo colgando, hay que decir a dónde va — a otro proveedor
+    (`destino_id`) o quedar sin proveedor (`sin_proveedor`). Devuelve lo que se movió.
+
+    Todo en UNA transacción."""
+    prov_id = int(prov_id or 0)
+    destino_id = int(destino_id) if destino_id else None
+    if destino_id == prov_id:
+        raise ValueError('Elige un proveedor distinto del que vas a eliminar')
+    con = _conn()
+    try:
+        con.execute('BEGIN IMMEDIATE')
+        q = 'SELECT * FROM proveedores WHERE id=?'
+        origen = con.execute(q, (prov_id,)).fetchone()
+        if not origen:
+            raise ValueError('Proveedor no encontrado')
+        destino = con.execute(q, (destino_id,)).fetchone() if destino_id else None
+        if destino_id and not destino:
+            raise ValueError('El proveedor de destino no existe')
+        uso = _uso_proveedor(con, prov_id)
+        if any(uso.values()):
+            if not destino_id and not sin_proveedor:
+                raise ValueError('Este proveedor tiene pagos anotados: elige a qué '
+                                 'proveedor pasarlos')
+            # El gasto fijo reconoce su pago por el proveedor: sin él queda ciego.
+            if not destino_id and uso['gastos_fijos']:
+                raise ValueError('Tiene gastos fijos del mes: hay que pasarlos a otro '
+                                 'proveedor, no pueden quedar sin ninguno')
+            # La confidencialidad vive en el proveedor: moverlos a uno normal (o a
+            # ninguno) se los mostraría al rol Inventario.
+            if origen['confidencial'] and not (destino and destino['confidencial']):
+                raise ValueError('Es un proveedor confidencial: sus pagos solo pueden '
+                                 'pasar a otro proveedor confidencial (márcalo primero)')
+            for _, tabla in _TABLAS_CON_PROVEEDOR:
+                con.execute(f'UPDATE {tabla} SET proveedor_id=? WHERE proveedor_id=?',
+                            (destino_id, prov_id))
+        # Las solicitudes y los enlaces de compra no son pagos: siguen al destino si hay
+        # uno; si no, la base los suelta sola (ON DELETE).
+        if destino_id:
+            con.execute('UPDATE pendientes_compra SET proveedor_id=? WHERE proveedor_id=?',
+                        (destino_id, prov_id))
+            con.execute('UPDATE OR IGNORE producto_proveedor SET proveedor_id=? WHERE proveedor_id=?',
+                        (destino_id, prov_id))
+        con.execute('DELETE FROM proveedores WHERE id=?', (prov_id,))
+        con.commit()
+        return uso
     finally:
         con.close()
 
@@ -1050,6 +1142,8 @@ def fusionar_productos(origen_id, destino_id, usuario_id=None, forzar_unidad=Fal
         con.execute('UPDATE cola_impresion SET producto_id=? WHERE producto_id=?',
                     (destino_id, origen_id))
         con.execute('UPDATE pendientes_compra SET producto_id=? WHERE producto_id=?',
+                    (destino_id, origen_id))
+        con.execute('UPDATE OR IGNORE producto_proveedor SET producto_id=? WHERE producto_id=?',
                     (destino_id, origen_id))
         # Dos solicitudes pendientes del mismo insumo quedarían duplicadas: se deja la
         # de mayor cantidad y las demás se cancelan (no se borran: son historial).
@@ -2075,7 +2169,9 @@ def eliminar_compra(compra_id):
         # Si esta compra había resuelto una solicitud pendiente (auto-resolución al
         # comprar), al borrarla esa solicitud vuelve a quedar pendiente — ya no está
         # comprada de verdad. Si no, la FK de pendientes_compra.compra_id bloquea el DELETE.
-        con.execute("UPDATE pendientes_compra SET estado='pendiente', compra_id=NULL, "
+        # Si antes estaba 'pedido', vuelve a 'pedido'.
+        con.execute("UPDATE pendientes_compra SET estado=CASE WHEN pedido_en IS NULL "
+                    "THEN 'pendiente' ELSE 'pedido' END, compra_id=NULL, "
                     "resuelto=NULL WHERE compra_id=? AND estado='comprado'", (compra_id,))
         con.execute('DELETE FROM compra_items WHERE compra_id=?', (compra_id,))
         con.execute('DELETE FROM compras WHERE id=?', (compra_id,))
@@ -2220,7 +2316,8 @@ def productos_sugeridos(cobertura_dias=60):
     """Lista de productos que el sistema sugiere comprar, por stock bajo el mínimo o
     por proyección de quiebre (días de stock restantes < media cobertura). Excluye los
     que ya tienen una solicitud pendiente. Ordenado por urgencia."""
-    pendientes_ids = {p['producto_id'] for p in listar_pendientes()}
+    pendientes_ids = {p['producto_id'] for e in ('pendiente', 'pedido')
+                      for p in listar_pendientes(e)}
     out = []
     for p in listar_productos():
         if p['id'] in pendientes_ids:
@@ -2252,7 +2349,8 @@ def productos_sugeridos(cobertura_dias=60):
 def crear_solicitud(items, usuario_id=None, nota=''):
     """Registra una solicitud de compra. items: [{producto_id, cantidad, motivo?, nota?}].
     Un producto pendiente = una fila. Si ya había un pendiente activo del mismo producto,
-    se actualiza (upsert) en vez de duplicar. Devuelve cuántos productos quedaron pendientes."""
+    se actualiza (upsert) en vez de duplicar. Lo que ya está PEDIDO se salta: viene en
+    camino. Devuelve cuántos productos quedaron pendientes."""
     items = items or []
     if not items:
         raise ValueError('La solicitud no tiene productos')
@@ -2265,6 +2363,9 @@ def crear_solicitud(items, usuario_id=None, nota=''):
             if not pid:
                 continue
             cant = float(it.get('cantidad') or 0)
+            if con.execute("SELECT 1 FROM pendientes_compra WHERE producto_id=? AND estado='pedido'",
+                           (pid,)).fetchone():
+                continue
             motivo = it.get('motivo') if it.get('motivo') in ('manual', 'stock_bajo', 'reposicion') else 'manual'
             nota_it = _norm(it.get('nota')) or _norm(nota)
             ex = con.execute("SELECT id FROM pendientes_compra WHERE producto_id=? AND estado='pendiente'",
@@ -2323,7 +2424,7 @@ def _resolver_pendientes(con, producto_ids, compra_id, ahora):
     resueltos = []
     for pid in set(producto_ids):
         cur = con.execute("UPDATE pendientes_compra SET estado='comprado', resuelto=?, "
-                          "compra_id=? WHERE producto_id=? AND estado='pendiente'",
+                          "compra_id=? WHERE producto_id=? AND estado IN ('pendiente','pedido')",
                           (ahora, compra_id, pid))
         if cur.rowcount:
             resueltos.append(pid)

@@ -7531,6 +7531,7 @@ def nps_baseline():
 # sitio/agenda); acá la sesión es por usuario, header X-Compras-Token.
 
 import compras as _compras
+import pedidos as _pedidos   # del chat a un pedido listo, sobre la misma base
 
 try:
     _compras.init_db()
@@ -8239,8 +8240,33 @@ def compras_proveedores_actualizar():
         return jsonify({'ok': False, 'error': 'Solo un administrador puede cambiar eso'}), 403
     if _ambito_de(u) and _compras.proveedor_confidencial(pid):
         return jsonify({'ok': False, 'error': 'Proveedor no encontrado'}), 404
+    try:
+        d.update(_pedidos.limpiar_contacto(d))
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
     _compras.actualizar_proveedor(pid, **{k: v for k, v in d.items()})
     return jsonify({'ok': True})
+
+@app.route('/api/compras/proveedores/<int:pid>/uso', methods=['GET'])
+def compras_proveedores_uso(pid):
+    _, err = _require_compras('admin')
+    if err:
+        return err
+    return jsonify({'ok': True, 'uso': _compras.uso_proveedor(pid)})
+
+@app.route('/api/compras/proveedores/eliminar', methods=['POST'])
+def compras_proveedores_eliminar():
+    """Borra un proveedor mal anotado, traspasando antes sus pagos si los tiene."""
+    _, err = _require_compras('admin')
+    if err:
+        return err
+    d = request.json or {}
+    try:
+        movido = _compras.eliminar_proveedor(d.get('id'), destino_id=d.get('destino_id'),
+                                             sin_proveedor=bool(d.get('sin_proveedor')))
+    except (ValueError, TypeError) as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    return jsonify({'ok': True, 'movido': movido})
 
 
 # ── Productos + códigos ────────────────────────────────────────────────────────
@@ -8854,11 +8880,13 @@ def compras_solicitudes_crear():
         return err
     d = request.json or {}
     try:
+        ya = _pedidos.ya_pedidos([i.get('producto_id') for i in d.get('items') or []])
         n = _compras.crear_solicitud(d.get('items', []), u['id'], d.get('nota', ''))
     except ValueError as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
-    _notificar_solicitud_admins(u, d.get('items', []))
-    return jsonify({'ok': True, 'n': n})
+    if n:
+        _notificar_solicitud_admins(u, d.get('items', []))
+    return jsonify({'ok': True, 'n': n, 'ya_pedidos': ya})
 
 @app.route('/api/compras/solicitudes/cancelar', methods=['POST'])
 def compras_solicitudes_cancelar():
@@ -8867,6 +8895,59 @@ def compras_solicitudes_cancelar():
         return err
     _compras.cancelar_pendiente((request.json or {}).get('id'))
     return jsonify({'ok': True})
+
+
+# ── Pedidos: del chat a un pedido listo para confirmar (ver pedidos.py) ─────────
+
+@app.route('/api/compras/solicitudes/interpretar', methods=['POST'])
+def compras_solicitudes_interpretar():
+    """Lee una lista pegada del chat y propone productos. No guarda nada."""
+    _, err = _require_compras('solicitar')
+    if err:
+        return err
+    try:
+        return jsonify({'ok': True, 'lineas': _pedidos.interpretar(
+            str((request.json or {}).get('texto') or '')[:20000])})
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+
+@app.route('/api/compras/pedidos', methods=['GET'])
+def compras_pedidos():
+    _, err = _require_compras('solicitar')
+    if err:
+        return err
+    return jsonify({'ok': True, **_pedidos.tablero()})
+
+@app.route('/api/compras/pedidos/<accion>', methods=['POST'])
+def compras_pedidos_accion(accion):
+    """editar {id, ...campos} · marcar {ids} · pendiente {id} · llegado {id}"""
+    u, err = _require_compras('registrar')
+    if err:
+        return err
+    d = request.json or {}
+    try:
+        if accion == 'editar':
+            _pedidos.editar(int(d.get('id') or 0), {k: d[k] for k in (
+                'cantidad', 'nota', 'proveedor_id', 'url', 'codigo') if k in d})
+        elif accion == 'marcar':
+            return jsonify({'ok': True, 'n': _pedidos.marcar_pedido(d.get('ids'), u['id'])})
+        elif accion == 'pendiente':
+            _pedidos.volver_a_pendiente(int(d.get('id') or 0))
+        elif accion == 'llegado':
+            _pedidos.marcar_llegado(int(d.get('id') or 0))
+        else:
+            return jsonify({'ok': False, 'error': 'Acción desconocida'}), 404
+    except (ValueError, TypeError) as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    return jsonify({'ok': True})
+
+@app.route('/api/compras/pendientes/resumen', methods=['GET'])
+def compras_pendientes_resumen():
+    """Sección «Compras pendientes» para el correo diario del Dr. Alberto: la pide la
+    rutina de revision-evoluciones y pega el `html` tal cual. Protegido por ADMIN_TOKEN."""
+    if not _check_admin_token():
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    return jsonify({'ok': True, **_pedidos.resumen()})
 
 
 def _notificar_solicitud_admins(usuario, items):

@@ -2051,6 +2051,23 @@ Pestaña **🛒 Solicitudes** (rol `solicitar`: solicitante/registro/admin). Tab
 - Endpoints: `GET/POST /api/compras/solicitudes`, `GET .../sugerencias`, `GET .../sugerir`,
   `POST .../cancelar`.
 
+### Del chat al pedido listo (`admin/pedidos.py`, 2026-12-23)
+Misma tabla `pendientes_compra`, con un estado más: `pendiente` → **`pedido`** → `comprado`.
+- **📋 Pegar lista del chat** (`POST /solicitudes/interpretar`): lee lo copiado del chat de
+  insumos y propone el producto de cada línea. No guarda nada: la persona confirma. «(35)» o
+  «30 bioindicadores» son cantidad; «Niti 018» y «1.6x12» son medidas; «quedan 5» es aviso.
+- **Pendientes agrupados por proveedor** (`GET /pedidos`): el elegido a mano o el de la última
+  compra. ⚠️ Los proveedores confidenciales nunca aparecen ahí ni en el correo.
+- **Preparar pedido**: correo (se abre en Gmail, lo envía la persona), WhatsApp o carrito.
+  El carrito depende del enlace guardado en `producto_proveedor`: `?variant=` (Shopify) da un
+  solo enlace con todo; `?add-to-cart=` (WooCommerce) uno por producto; el resto abre la página
+  del producto. **El sistema nunca envía a proveedores ni paga.**
+- `POST /pedidos/<editar|marcar|pendiente|llegado>` exige `registrar`. Lo que está `pedido` no
+  se vuelve a solicitar ni a sugerir. Registrar la compra lo cierra; borrarla lo devuelve.
+- **Correo diario de Alberto**: `GET /api/compras/pendientes/resumen` (ADMIN_TOKEN) entrega la
+  sección ya en HTML; la pega la rutina `revision-evoluciones` (Paso 4.11 de su runbook).
+- Pruebas: `test_pedidos.py`.
+
 ### Cargos recurrentes con generación automática mensual (2026-07-09)
 Antes, "recurrente" era solo una etiqueta de `tipo_gasto` — cada mes había que ingresar
 la compra a mano. Ahora hay una tabla **plantilla** `suscripciones` (nombre, monto,

@@ -1358,5 +1358,68 @@ class TestPaquetes(_Base):
         self.assertEqual((it['cantidad'], it['paquetes']), (50, None))
         self.assertEqual(self._stock(), 50)
 
+class TestEliminarProveedor(_Base):
+    """Borrar un proveedor mal anotado nunca puede llevarse ni destapar pagos."""
+
+    def _compra(self, prov):
+        return compras.crear_compra(
+            {'fecha': '2026-07-01', 'proveedor_id': prov},
+            [{'producto_id': compras.crear_producto('Brackets'), 'cantidad': 1,
+              'precio_unitario': 1000}])
+
+    def _ids(self):
+        return {p['id'] for p in compras.listar_proveedores()}
+
+    def test_sin_uso_se_borra(self):
+        a = compras.crear_proveedor('Mal anotado')
+        compras.eliminar_proveedor(a)
+        self.assertNotIn(a, self._ids())
+
+    def test_con_pagos_exige_destino_y_no_borra_nada(self):
+        a = compras.crear_proveedor('Mal anotado')
+        self._compra(a)
+        with self.assertRaises(ValueError):
+            compras.eliminar_proveedor(a)
+        self.assertIn(a, self._ids())
+
+    def test_traspasa_compras_recurrentes_y_gastos_fijos(self):
+        a = compras.crear_proveedor('Mal anotado')
+        b = compras.crear_proveedor('Correcto')
+        self._compra(a)
+        compras.crear_suscripcion({'nombre': 'Render', 'monto': 1000, 'dia_mes': 28,
+                                   'proveedor_id': a, 'fecha_inicio': '2030-01-01'})
+        compras.crear_obligatorio('Arriendo', a, desde='2026-07')
+        movido = compras.eliminar_proveedor(a, destino_id=b)
+        self.assertEqual(movido, {'compras': 1, 'recurrentes': 1, 'gastos_fijos': 1})
+        self.assertEqual(compras.uso_proveedor(b), movido)
+        self.assertNotIn(a, self._ids())
+
+    def test_sin_proveedor_conserva_la_compra(self):
+        a = compras.crear_proveedor('Mal anotado')
+        self._compra(a)
+        compras.eliminar_proveedor(a, sin_proveedor=True)
+        filas = compras.listar_compras()
+        self.assertEqual(len(filas), 1)
+        self.assertIsNone(filas[0]['proveedor_id'])
+
+    def test_gasto_fijo_no_puede_quedar_sin_proveedor(self):
+        a = compras.crear_proveedor('Arrendador')
+        compras.crear_obligatorio('Arriendo', a, desde='2026-07')
+        with self.assertRaises(ValueError):
+            compras.eliminar_proveedor(a, sin_proveedor=True)
+
+    def test_confidencial_no_se_destapa(self):
+        a = compras.crear_proveedor('Doctor externo')
+        b = compras.crear_proveedor('Depósito dental')
+        compras.actualizar_proveedor(a, confidencial=True)
+        self._compra(a)
+        for kwargs in ({'destino_id': b}, {'sin_proveedor': True}):
+            with self.assertRaises(ValueError):
+                compras.eliminar_proveedor(a, **kwargs)
+        compras.actualizar_proveedor(b, confidencial=True)
+        compras.eliminar_proveedor(a, destino_id=b)
+        self.assertEqual(compras.uso_proveedor(b)['compras'], 1)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -182,6 +182,8 @@ async function entrarApp() {
   // ahí: es su tarea pendiente. Si no, la primera pestaña visible (un escáner-solo
   // abre directo en Escanear).
   if (ME.por_detallar > 0 && puede('solo_operacion')) return irTab('detallar');
+  // El botón del correo diario trae directo a lo pendiente.
+  if (location.hash === '#solicitudes' && puede('solicitar')) return irTab('solicitudes');
   const primera = $$('#tabs button').find(b => !b.classList.contains('hidden'));
   irTab(primera ? primera.dataset.tab : 'escanear');
 }
@@ -273,6 +275,7 @@ let cuotaInicioAMano = false; // idem con el mes de la primera cuota
 // pedido (lo pone editarCompra); compraEditando, la compra que el formulario está
 // editando. Salir de la pestaña y volver deja una compra nueva en blanco.
 let EDIT_COMPRA = null, compraEditando = null;
+let PRECARGA = null;   // lo que llegó de un pedido (pestaña Solicitudes) para no reescribirlo
 
 function editarCompra(c) {
   closeModal();
@@ -439,6 +442,14 @@ RENDER.compras = () => {
   const fechaPrev = $('#cFecha').onchange;
   $('#cFecha').onchange = e => { fechaPrev(e); pintarCuotas(); };
   if (ed) llenarEdicion(ed, onMoneda);
+  else if (PRECARGA) {
+    const prov = CACHE.proveedores.find(p => p.id === PRECARGA.proveedor_id);
+    if (prov) { compraProvId = prov.id; provBus.input.value = prov.nombre; }
+    compraItems = PRECARGA.items.map(p => ({ producto_id: p.producto_id, producto_nombre: p.producto_nombre,
+      unidad: p.unidad || 'unidad', marca: p.marca || '', cantidad: Number(p.cantidad_sugerida) || 1,
+      precio_unitario: p.precio_ref || 0, paq: false }));
+  }
+  PRECARGA = null;
   pintarItems();
 };
 
@@ -1763,6 +1774,7 @@ RENDER.solicitudes = async () => {
     <div class="card">
       <h2>Armar solicitud de compra</h2>
       <div class="sub">Agrega los productos que crees necesario comprar. Al agregar uno, el sistema sugiere una cantidad según su consumo.</div>
+      <button class="btn ghost sm" id="solChat" style="margin-bottom:12px">📋 Pegar lista del chat</button>
       <div id="solAddSlot" class="field"></div>
       <div id="solItems"></div>
       <div id="solEmpty" class="empty">Aún no agregas productos a la solicitud.</div>
@@ -1776,9 +1788,18 @@ RENDER.solicitudes = async () => {
     </div>
     <div class="card">
       <div class="flex"><h2>🛒 Pendientes por comprar</h2><div class="spacer"></div><span id="solPendN" class="muted"></span></div>
-      <div class="sub">Quedan aquí hasta que se registre una compra del producto (se resuelven solos). Los administradores reciben aviso al enviarse una solicitud.</div>
-      <div class="tablewrap"><table id="solPend"></table></div>
-    </div>`;
+      <div class="sub">Agrupados por proveedor (el de la última compra, o el que elijas). «Preparar pedido» deja listo el correo o el carrito. Al registrar la compra se cierran solos.</div>
+      <div id="solPend"></div>
+    </div>
+    <div class="card hidden" id="solPedCard">
+      <h2>🚚 Pedido, falta que llegue</h2>
+      <div class="tablewrap"><table id="solPed"></table></div>
+    </div>
+    <details class="card hidden" id="solCompCard">
+      <summary><b>Comprado en los últimos 30 días</b></summary>
+      <div class="tablewrap" style="margin-top:10px"><table id="solComp"></table></div>
+    </details>`;
+  $('#solChat').onclick = modalPegarChat;
   const bus = buscador({
     items: CACHE.productos, placeholder: 'Buscar producto para solicitar…',
     onPick: async it => { await agregarSolicitudItem(it); bus.reset(); },
@@ -1835,32 +1856,237 @@ async function cargarSugerencias() {
     });
   } catch (e) { box.innerHTML = '<p class="muted">' + esc(e.message) + '</p>'; }
 }
+let TABLERO = null;
+const cantU = (n, u) => `${fmtN(n)} ${esc(Number(n) === 1 ? (u || 'unidad') : enUnidades(u || 'unidad'))}`;
+const haceDias = n => n <= 0 ? 'hoy' : n === 1 ? 'ayer' : `hace ${n} días`;
+
 async function cargarPendientes() {
   const box = $('#solPend'); if (!box) return;
-  try {
-    const list = (await api('/api/compras/solicitudes')).pendientes;
-    actualizarBadge(list.length);
-    if ($('#solPendN')) $('#solPendN').textContent = list.length ? list.length + ' pendiente(s)' : '';
-    box.innerHTML = list.length ? `<tr><th>Producto</th><th class="num">Cantidad</th><th>Solicitó</th><th>Fecha</th><th></th></tr>
-      ${list.map(p => `<tr>
-        <td>${esc(p.producto_nombre)} <span class="muted">${esc(p.unidad)}</span>${p.nota ? `<div class="muted" style="font-size:11px">${esc(p.nota)}</div>` : ''}</td>
-        <td class="num">${p.cantidad_sugerida}</td>
-        <td class="muted">${esc(p.solicitante || '—')}</td>
-        <td class="muted">${esc((p.creado || '').slice(0, 10))}</td>
-        <td class="right"><button class="btn ghost sm" data-cancel="${p.id}">Quitar</button></td></tr>`).join('')}`
-      : '<tr><td class="empty">No hay productos pendientes por comprar.</td></tr>';
-    box.querySelectorAll('[data-cancel]').forEach(b => b.onclick = async () => {
-      try { await api('/api/compras/solicitudes/cancelar', { method: 'POST', body: { id: +b.dataset.cancel } }); toast('Quitado de pendientes', 'ok'); cargarPendientes(); }
-      catch (e) { toast(e.message, 'err'); }
-    });
-  } catch (e) { box.innerHTML = '<tr><td class="empty">' + esc(e.message) + '</td></tr>'; }
+  let t;
+  try { t = TABLERO = await api('/api/compras/pedidos'); }
+  catch (e) { box.innerHTML = `<p class="empty">${esc(e.message)}</p>`; return; }
+  actualizarBadge(t.n_pendientes);
+  $('#solPendN').textContent = t.n_pendientes ? `${t.n_pendientes} por comprar` : '';
+  const edita = puede('registrar');
+  const provs = CACHE.proveedores.filter(p => !p.confidencial);
+  const nota = p => [p.nota && esc(p.nota), `${esc(p.solicitante || 'Sin nombre')}, ${haceDias(p.dias)}`].filter(Boolean).join(' · ');
+  box.innerHTML = t.grupos.length ? t.grupos.map((g, gi) => `
+    <div style="border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:12px">
+      <div class="flex wrap" style="margin-bottom:6px"><b style="color:var(--navy);font-size:15px">${g.proveedor_id ? esc(g.proveedor) : 'Falta elegir proveedor'}</b>
+        <span class="muted" style="font-size:13px">${g.total_ref ? `aprox. ${clp(g.total_ref)}${g.sin_precio ? `, sin contar ${g.sin_precio} sin precio anterior` : ''}` : ''}</span>
+        <div class="spacer"></div>
+        ${g.proveedor_id && edita ? `<button class="btn gold sm" data-pedir="${gi}">Preparar pedido</button>` : ''}</div>
+      <div>
+        ${g.items.map(p => `<div class="flex wrap" style="border-top:1px solid var(--line);padding:9px 0">
+          <div style="flex:1 1 220px">${esc(p.producto_nombre)}<div class="muted" style="font-size:12px">${nota(p)}</div></div>
+          <div style="flex:0 0 84px">${edita ? `<input type="number" min="0" step="any" value="${p.cantidad_sugerida}" data-cant="${p.id}" aria-label="Cantidad" style="padding:6px 8px;text-align:right">` : cantU(p.cantidad_sugerida, p.unidad)}</div>
+          <div style="flex:1 1 150px;max-width:260px">${edita ? `<select data-prov="${p.id}" aria-label="Proveedor" style="padding:6px 8px">
+            <option value="">Elegir proveedor</option>${provs.map(v => `<option value="${v.id}" ${v.id === p.proveedor_id ? 'selected' : ''}>${esc(v.nombre)}</option>`).join('')}</select>` : ''}</div>
+          <div style="white-space:nowrap;margin-left:auto">${edita && p.proveedor_id ? `<button class="btn ghost sm" data-enl="${p.id}" title="Dónde se compra: enlace y código">${p.url ? '🔗 Enlace' : '＋ Enlace'}</button> ` : ''}<button class="btn ghost sm" data-cancel="${p.id}">Quitar</button></div></div>`).join('')}
+      </div>
+    </div>`).join('') : '<p class="empty">No hay productos pendientes por comprar.</p>';
+
+  $('#solPedCard').classList.toggle('hidden', !t.pedidos.length);
+  $('#solPed').innerHTML = t.pedidos.map(p => `<tr>
+    <td>${esc(p.producto_nombre)}<div class="muted" style="font-size:12px">${cantU(p.cantidad_sugerida, p.unidad)}${p.proveedor ? ' · ' + esc(p.proveedor) : ''}</div></td>
+    <td><span class="pill ${p.atrasado ? 'low' : 'variable'}">Pedido ${haceDias(p.dias)}</span></td>
+    <td class="right">${edita ? `<button class="btn gold sm" data-llego="${p.id}">Llegó</button>
+      <button class="btn ghost sm" data-volver="${p.id}">Volver a pendiente</button>` : ''}</td></tr>`).join('');
+  $('#solCompCard').classList.toggle('hidden', !t.comprados.length);
+  $('#solComp').innerHTML = t.comprados.map(p => `<tr>
+    <td>${esc(p.producto_nombre)}<div class="muted" style="font-size:12px">${cantU(p.cantidad_sugerida, p.unidad)}${p.compra_id ? ` · compra #${p.compra_id}` : ' · sin compra registrada'}</div></td>
+    <td class="muted">${fechaCorta(p.resuelto)}</td>
+    <td class="right">${edita ? `<button class="btn ghost sm" data-volver="${p.id}">Volver a pendiente</button>` : ''}</td></tr>`).join('');
+
+  const accion = async (ruta, body, ok) => {
+    try { await api('/api/compras/' + ruta, { method: 'POST', body }); if (ok) toast(ok, 'ok'); }
+    catch (e) { toast(e.message, 'err'); }
+    await cargarPendientes();
+  };
+  const s = $('#tab-solicitudes');
+  const cada = (sel, fn) => s.querySelectorAll(sel).forEach(fn);
+  const todos = [...t.grupos.flatMap(g => g.items), ...t.pedidos];
+  cada('[data-cancel]', b => b.onclick = () => accion('solicitudes/cancelar', { id: +b.dataset.cancel }, 'Quitado de pendientes'));
+  cada('[data-cant]', i => i.onchange = () => accion('pedidos/editar', { id: +i.dataset.cant, cantidad: i.value }));
+  cada('[data-prov]', i => i.onchange = () => accion('pedidos/editar', { id: +i.dataset.prov, proveedor_id: i.value || null }));
+  cada('[data-volver]', b => b.onclick = () => accion('pedidos/pendiente', { id: +b.dataset.volver }, 'Volvió a pendientes'));
+  cada('[data-enl]', b => b.onclick = () => modalEnlace(todos.find(p => p.id === +b.dataset.enl)));
+  cada('[data-llego]', b => b.onclick = () => modalLlego(todos.find(p => p.id === +b.dataset.llego)));
+  cada('[data-pedir]', b => b.onclick = () => modalPedido(t.grupos[+b.dataset.pedir]));
 }
+
+function modalEnlace(p) {
+  const m = modal(`<h3>Dónde se compra</h3>
+    <p style="margin-bottom:12px"><b>${esc(p.producto_nombre)}</b> en <b>${esc(p.proveedor)}</b>. Queda guardado para los próximos pedidos.</p>
+    <div class="field"><label>Enlace del producto</label><input id="enUrl" type="url" value="${esc(p.url)}" placeholder="https://…"></div>
+    <div class="field"><label>Código del proveedor (opcional)</label><input id="enCod" value="${esc(p.codigo)}"></div>
+    <details style="font-size:13px;margin-bottom:12px"><summary style="cursor:pointer">Cómo hacer que llene el carrito solo</summary>
+      <p class="muted" style="margin-top:6px">Depende de la tienda. Si al elegir el producto la dirección trae <b>?variant=</b>, pega esa.
+      Si el botón de agregar tiene un enlace con <b>?add-to-cart=</b>, cópialo con clic derecho. En las demás tiendas el enlace abre la página del producto.</p></details>
+    <div class="flex"><div class="spacer"></div><button class="btn ghost" id="enNo">Cancelar</button><button class="btn gold" id="enOk">Guardar</button></div>`);
+  m.querySelector('#enNo').onclick = closeModal;
+  m.querySelector('#enOk').onclick = async () => {
+    try {
+      // El proveedor puede venir de la última compra: se fija junto con el enlace.
+      await api('/api/compras/pedidos/editar', { method: 'POST', body: { id: p.id, proveedor_id: p.proveedor_id,
+        url: m.querySelector('#enUrl').value, codigo: m.querySelector('#enCod').value } });
+      closeModal(); toast('Enlace guardado ✓', 'ok'); cargarPendientes();
+    } catch (e) { toast(e.message, 'err'); }
+  };
+}
+
+function modalLlego(p) {
+  const m = modal(`<h3>Llegó: ${esc(p.producto_nombre)}</h3>
+    <p style="margin-bottom:14px">Registra la compra para que sume al stock y al gasto. Si la factura trae varios productos, agrégalos todos ahí y se cierran juntos.</p>
+    <div class="flex wrap"><button class="btn gold" id="llReg">Registrar la compra</button>
+      <button class="btn ghost" id="llSolo">Solo cerrar, sin sumar stock</button></div>`);
+  m.querySelector('#llReg').onclick = () => {
+    closeModal();
+    PRECARGA = { proveedor_id: p.proveedor_id, items: TABLERO.pedidos.filter(x => x.proveedor_id === p.proveedor_id && (p.proveedor_id || x.id === p.id)) };
+    irTab('compras');
+  };
+  m.querySelector('#llSolo').onclick = async () => {
+    try { await api('/api/compras/pedidos/llegado', { method: 'POST', body: { id: p.id } }); toast('Cerrado', 'ok'); }
+    catch (e) { toast(e.message, 'err'); }
+    closeModal(); cargarPendientes();
+  };
+}
+
+// El pedido a un proveedor, listo: la persona lo revisa, lo manda y paga.
+function modalPedido(g) {
+  const prov = CACHE.proveedores.find(p => p.id === g.proveedor_id) || {};
+  const c = g.carrito, hayCarrito = c.completos.length || c.enlaces.length || g.web;
+  const m = modal(`<h3>Pedido a ${esc(g.proveedor)}</h3>
+    ${hayCarrito ? `<div style="background:var(--light-bg);border-radius:10px;padding:12px;margin-bottom:14px">
+      <b>Comprar en la tienda</b>
+      ${c.completos.map(x => `<p style="margin-top:8px"><a class="btn gold sm" target="_blank" rel="noopener" href="${esc(x.url)}">Abrir carrito con ${x.productos.length} producto(s)</a></p>`).join('')}
+      ${c.enlaces.map(x => `<p style="margin-top:8px"><a class="btn ghost sm" target="_blank" rel="noopener" href="${esc(x.url)}">${x.agrega ? 'Agregar al carrito' : 'Ver producto'}</a>
+        <span style="font-size:13px">${fmtN(x.cantidad)} × ${esc(x.producto)}</span></p>`).join('')}
+      ${c.sin_enlace.length ? `<p class="muted" style="font-size:13px;margin-top:8px">Sin enlace guardado: ${c.sin_enlace.map(esc).join(', ')}.${g.web ? ` <a target="_blank" rel="noopener" href="${esc(g.web)}">Ir a la tienda</a>` : ''}</p>` : ''}
+    </div>` : ''}
+    <b>${hayCarrito ? 'O pedirlo por mensaje' : 'Pedir por mensaje'}</b>
+    <div class="row c2" style="margin-top:8px"><div class="field"><label>Correo del proveedor</label><input id="peMail" type="email" value="${esc(g.email)}" placeholder="ventas@proveedor.cl"></div>
+      <div class="field"><label>WhatsApp</label><input id="peWa" value="${esc(g.whatsapp)}" placeholder="+56 9 …"></div></div>
+    <div class="field"><label>Asunto</label><input id="peAsu" value="${esc(g.asunto)}"></div>
+    <div class="field"><label>Mensaje</label><textarea id="peTxt" rows="13" style="font-size:14px">${esc(g.cuerpo)}</textarea></div>
+    <div class="flex wrap" style="margin-bottom:14px">
+      <button class="btn sm" id="peGmail">Abrir correo listo</button>
+      <button class="btn ghost sm" id="peWaBtn">Abrir WhatsApp</button>
+      <button class="btn ghost sm" id="peCopiar">Copiar mensaje</button></div>
+    <div class="flex wrap" style="border-top:1px solid var(--line);padding-top:14px"><span class="muted" style="flex:1;min-width:180px;font-size:13px">Cuando ya lo hayas enviado o pagado, márcalo para que no se pida dos veces.</span>
+      <button class="btn gold" id="peHecho">Ya lo pedí</button></div>`);
+  const v = id => m.querySelector(id).value.trim();
+  const guardar = async () => {        // el contacto queda para el próximo pedido
+    const body = { id: g.proveedor_id };
+    if (v('#peMail') !== g.email) body.email_pedido = v('#peMail');
+    if (v('#peWa') !== g.whatsapp) body.whatsapp_pedido = v('#peWa');
+    if (Object.keys(body).length === 1) return true;
+    try { await api('/api/compras/proveedores/actualizar', { method: 'POST', body });
+      if ('email_pedido' in body) g.email = prov.email_pedido = body.email_pedido;
+      if ('whatsapp_pedido' in body) g.whatsapp = prov.whatsapp_pedido = body.whatsapp_pedido;
+      return true;
+    } catch (e) { toast(e.message, 'err'); return false; }
+  };
+  // La pestaña se abre ANTES de guardar: después de un await el navegador la bloquea.
+  const abrir = async (falta, url) => {
+    if (falta) return toast(falta, 'err');
+    const w = window.open('', '_blank');
+    if (!await guardar()) { if (w) w.close(); return; }
+    if (w) { w.opener = null; w.location.href = url(); } else location.href = url();
+  };
+  const enc = encodeURIComponent;
+  m.querySelector('#peGmail').onclick = () => abrir(v('#peMail') ? '' : 'Escribe el correo del proveedor',
+    () => `https://mail.google.com/mail/?view=cm&fs=1&to=${enc(v('#peMail'))}&su=${enc(v('#peAsu'))}&body=${enc(v('#peTxt'))}`);
+  m.querySelector('#peWaBtn').onclick = () => abrir(v('#peWa') ? '' : 'Escribe el WhatsApp del proveedor', () => {
+    let d = v('#peWa').replace(/\D/g, ''); if (d.length === 9 && d[0] === '9') d = '56' + d;
+    return `https://wa.me/${d}?text=${enc(v('#peTxt'))}`; });
+  m.querySelector('#peCopiar').onclick = async () => {
+    try { await navigator.clipboard.writeText(v('#peTxt')); toast('Mensaje copiado', 'ok'); }
+    catch { m.querySelector('#peTxt').select(); toast('Cópialo con Ctrl+C'); }
+  };
+  m.querySelector('#peHecho').onclick = async () => {
+    if (!await guardar()) return;
+    try { const r = await api('/api/compras/pedidos/marcar', { method: 'POST', body: { ids: g.items.map(i => i.id) } });
+      closeModal(); toast(`${r.n} producto(s) marcados como pedidos ✓`, 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+    cargarPendientes();
+  };
+}
+
+// Pegar la lista del chat «Insumos»: propone el producto de cada línea y la persona confirma.
+function modalPegarChat() {
+  const m = modal(`<h3>Pegar lista del chat</h3>
+    <p class="muted" style="margin-bottom:10px">Copia los mensajes del chat Insumos y pégalos acá. Después revisas a qué producto corresponde cada línea.</p>
+    <div class="field"><textarea id="pcTxt" rows="9" placeholder="Comprar elásticos 4,8 heavy&#10;Mini tornillos 1.6x12 (35)"></textarea></div>
+    <div class="flex"><div class="spacer"></div><button class="btn ghost" id="pcNo">Cancelar</button><button class="btn gold" id="pcOk">Revisar lista</button></div>`);
+  m.querySelector('#pcNo').onclick = closeModal;
+  m.querySelector('#pcOk').onclick = async () => {
+    try {
+      const { lineas } = await api('/api/compras/solicitudes/interpretar', { method: 'POST', body: { texto: m.querySelector('#pcTxt').value } });
+      if (!lineas.length) return toast('No encontré productos en ese texto', 'err');
+      revisarChat(lineas);
+    } catch (e) { toast(e.message, 'err'); }
+  };
+}
+function revisarChat(lineas) {
+  const m = modal(`<h3>Revisar lista</h3><p class="muted" style="margin-bottom:12px">Confirma a qué producto corresponde cada línea, o elige «No agregar» si ya no hace falta.</p>
+    <div id="rcFilas"></div>
+    <div class="flex"><div class="spacer"></div><button class="btn ghost" id="rcNo">Cancelar</button><button class="btn gold" id="rcOk">Agregar a la solicitud</button></div>`);
+  const EST = { pendiente: ' (ya está pendiente)', pedido: ' (ya está pedido)' };
+  const pintar = () => {
+    m.querySelector('#rcFilas').innerHTML = lineas.map((l, i) => `
+      <div style="border-bottom:1px solid var(--line);padding:10px 0">
+        <div style="font-size:14px;margin-bottom:6px">${esc(l.texto)}${l.aviso ? ` <span class="pill low">${esc(l.aviso)}</span>` : ''}</div>
+        <div style="display:grid;grid-template-columns:1fr 84px;gap:8px">
+          <select data-p="${i}" aria-label="Producto"><option value="">${l.candidatos.length ? 'Elegir producto…' : 'No está en el catálogo: elegir…'}</option>
+            ${l.candidatos.map(c => `<option value="${c.id}" ${c.id === l.producto_id ? 'selected' : ''}>${esc(c.nombre)}${EST[c.estado] || ''}</option>`).join('')}
+            <option value="no" ${l.omitir ? 'selected' : ''}>No agregar</option><option value="buscar">Buscar otro…</option>${puede('registrar') ? '<option value="crear">Crear producto nuevo…</option>' : ''}</select>
+          <input type="number" min="0" step="any" data-c="${i}" value="${l.cantidad ?? ''}" placeholder="Cant." aria-label="Cantidad"></div>
+        <div data-b="${i}"></div></div>`).join('');
+    m.querySelectorAll('[data-c]').forEach(x => x.oninput = () => { lineas[x.dataset.c].cantidad = x.value === '' ? null : Number(x.value); });
+    m.querySelectorAll('[data-p]').forEach(x => x.onchange = async () => {
+      const l = lineas[x.dataset.p];
+      const usar = p => { if (!l.candidatos.find(c => c.id === p.id)) l.candidatos.push({ id: p.id, nombre: p.nombre }); l.producto_id = p.id; l.omitir = false; pintar(); };
+      if (x.value === 'buscar') {
+        const b = buscador({ items: CACHE.productos, placeholder: 'Buscar en el catálogo…', onPick: usar });
+        const s = m.querySelector(`[data-b="${x.dataset.p}"]`); s.innerHTML = ''; s.style.marginTop = '8px'; s.appendChild(b.wrap); b.input.focus();
+      } else if (x.value === 'crear') {
+        // Sin abrir otro modal: esta lista a medio revisar se perdería.
+        const nombre = prompt('Nombre del producto nuevo', l.buscado);
+        if (!nombre || !nombre.trim()) return pintar();
+        try { const j = await api('/api/compras/productos', { method: 'POST', body: { nombre: nombre.trim(), unidad: 'unidad' } });
+          const p = { id: j.id, nombre: nombre.trim(), unidad: 'unidad', stock_actual: 0 }; CACHE.productos.push(p); usar(p);
+        } catch (e) { toast(e.message, 'err'); pintar(); }
+      } else { l.omitir = x.value === 'no'; l.producto_id = +x.value || null; }
+    });
+  };
+  pintar();
+  m.querySelector('#rcNo').onclick = closeModal;
+  m.querySelector('#rcOk').onclick = async () => {
+    const faltan = lineas.filter(l => !l.producto_id && !l.omitir).length;
+    if (faltan) return toast(`Falta decidir ${faltan} línea(s)`, 'err');
+    const van = lineas.filter(l => l.producto_id);
+    if (!van.length) return toast('Elige al menos un producto', 'err');
+    m.querySelector('#rcOk').disabled = true;
+    for (const l of van) {
+      const p = CACHE.productos.find(x => x.id === l.producto_id) || l.candidatos.find(x => x.id === l.producto_id);
+      await agregarSolicitudItem(p);
+      const it = solicitudItems.find(x => x.producto_id === l.producto_id);
+      if (it && l.cantidad > 0) { it.cantidad = l.cantidad; it.razon = ''; }
+    }
+    pintarSolicitudItems(); closeModal();
+    if (!$('#solNota').value) $('#solNota').value = 'Del chat Insumos';
+    toast(`${van.length} línea(s) agregadas: revisa las cantidades y envía la solicitud`, 'ok');
+  };
+}
+
 async function enviarSolicitud() {
   if (!solicitudItems.length) return toast('Agrega al menos un producto', 'err');
   const items = solicitudItems.map(i => ({ producto_id: i.producto_id, cantidad: i.cantidad, motivo: 'manual' }));
   try {
-    await api('/api/compras/solicitudes', { method: 'POST', body: { items, nota: $('#solNota').value } });
-    toast('Solicitud enviada · se avisó a los administradores ✓', 'ok');
+    const r = await api('/api/compras/solicitudes', { method: 'POST', body: { items, nota: $('#solNota').value } });
+    if (r.n) toast('Solicitud enviada · se avisó a los administradores ✓', 'ok');
+    if (r.ya_pedidos.length) toast(`Ya estaba pedido, no se repitió: ${r.ya_pedidos.map(p => p.producto).join(', ')}`);
     solicitudItems = []; $('#solNota').value = ''; pintarSolicitudItems(); cargarPendientes(); cargarSugerencias();
   } catch (e) { toast(e.message, 'err'); }
 }
@@ -2393,8 +2619,10 @@ RENDER.admin = async () => {
       CACHE.proveedores.map(p => `<tr><td>${esc(p.nombre)}${p.confidencial
           ? ' <span class="pill low" title="Sus pagos no los ve el rol Inventario">🔒 confidencial</span>' : ''}</td>
         <td>${esc(p.rut || '—')}</td><td>${esc(p.contacto || '—')}</td>
-        <td class="right"><button class="btn ghost sm" data-ed="${p.id}">Editar</button></td></tr>`).join('');
+        <td class="right"><button class="btn ghost sm" data-ed="${p.id}">Editar</button>
+          <button class="btn danger sm" data-delprov="${p.id}" title="Eliminar proveedor">🗑️</button></td></tr>`).join('');
     $$('#adProvs [data-ed]').forEach(b => b.onclick = () => editarProveedor(CACHE.proveedores.find(p => p.id == b.dataset.ed)));
+    $$('#adProvs [data-delprov]').forEach(b => b.onclick = () => borrarProveedor(CACHE.proveedores.find(p => p.id == b.dataset.delprov)));
   };
   pintarProvs();
   $('#adProvAdd').onclick = async () => {
@@ -2429,6 +2657,9 @@ function editarProveedor(p) {
     <div class="field"><label>Nombre</label><input id="epN" value="${esc(p.nombre)}"></div>
     <div class="row c2"><div class="field"><label>RUT</label><input id="epR" value="${esc(p.rut || '')}"></div>
       <div class="field"><label>Contacto</label><input id="epC" value="${esc(p.contacto || '')}"></div></div>
+    <div class="row c2"><div class="field"><label>Correo para pedidos</label><input id="epMail" type="email" value="${esc(p.email_pedido || '')}"></div>
+      <div class="field"><label>WhatsApp para pedidos</label><input id="epWa" value="${esc(p.whatsapp_pedido || '')}"></div></div>
+    <div class="field"><label>Tienda en línea</label><input id="epWeb" type="url" value="${esc(p.web_pedido || '')}" placeholder="https://…"></div>
     <div class="field"><label>Notas</label><textarea id="epNotas" rows="2">${esc(p.notas || '')}</textarea></div>
     ${ME.rol === 'admin' ? `<label style="display:flex;gap:8px;align-items:flex-start;margin:4px 0 8px;cursor:pointer">
       <input type="checkbox" id="epConf" ${p.confidencial ? 'checked' : ''} style="margin-top:3px">
@@ -2439,12 +2670,49 @@ function editarProveedor(p) {
       <button class="btn ghost" onclick="document.getElementById('modalRoot').innerHTML=''">Cancelar</button>
       <button class="btn gold" id="epOk">Guardar</button></div>`);
   m.querySelector('#epOk').onclick = async () => {
-    const body = { id: p.id, nombre: m.querySelector('#epN').value, rut: m.querySelector('#epR').value, contacto: m.querySelector('#epC').value, notas: m.querySelector('#epNotas').value };
+    const body = { id: p.id, nombre: m.querySelector('#epN').value, rut: m.querySelector('#epR').value, contacto: m.querySelector('#epC').value, notas: m.querySelector('#epNotas').value,
+      email_pedido: m.querySelector('#epMail').value, whatsapp_pedido: m.querySelector('#epWa').value, web_pedido: m.querySelector('#epWeb').value };
     // Solo se manda si la casilla existe (admin): el servidor rechaza el cambio a otro rol.
     const conf = m.querySelector('#epConf');
     if (conf) body.confidencial = conf.checked;
     try { await api('/api/compras/proveedores/actualizar', { method: 'POST', body });
       closeModal(); toast('Proveedor actualizado ✓', 'ok'); await recargarCaches(); RENDER.admin();
+    } catch (e) { toast(e.message, 'err'); }
+  };
+}
+
+async function borrarProveedor(p) {
+  let uso;
+  try { uso = (await api(`/api/compras/proveedores/${p.id}/uso`)).uso; }
+  catch (e) { toast(e.message, 'err'); return; }
+  const partes = [['compras', 'compra(s)'], ['recurrentes', 'cargo(s) recurrente(s)'], ['gastos_fijos', 'gasto(s) fijo(s)']]
+    .filter(([k]) => uso[k]).map(([k, txt]) => `<b>${uso[k]}</b> ${txt}`);
+  // Si es confidencial, sus pagos solo pueden ir a otro confidencial (lo exige el servidor).
+  const destinos = CACHE.proveedores.filter(o => o.id !== p.id && (!p.confidencial || o.confidencial));
+  const m = modal(`<h3>Eliminar proveedor</h3>
+    <p>Vas a eliminar <b>${esc(p.nombre)}</b>. No se puede deshacer.</p>
+    ${partes.length ? `<p>Tiene ${partes.join(', ')}. Los pagos no se borran: elige dónde quedan.</p>
+      <div class="field"><label>Pasarlos a</label><select id="bpDest">
+        <option value="">— elige —</option>
+        ${destinos.map(o => `<option value="${o.id}">${esc(o.nombre)}</option>`).join('')}
+        ${!p.confidencial && !uso.gastos_fijos ? '<option value="sin">Dejarlos sin proveedor</option>' : ''}
+      </select></div>
+      <p class="muted" style="font-size:12px">${p.confidencial
+        ? 'Es confidencial: solo pueden pasar a otro proveedor confidencial.'
+        : 'Si el proveedor correcto todavía no existe, cancela y créalo primero (o usa Editar para corregir este).'}</p>`
+      : '<p class="muted">No tiene ningún pago anotado.</p>'}
+    <div class="flex" style="margin-top:6px"><div class="spacer"></div>
+      <button class="btn ghost" onclick="document.getElementById('modalRoot').innerHTML=''">Cancelar</button>
+      <button class="btn danger" id="bpOk">Eliminar</button></div>`);
+  m.querySelector('#bpOk').onclick = async () => {
+    const body = { id: p.id };
+    if (partes.length) {
+      const v = m.querySelector('#bpDest').value;
+      if (!v) { toast('Elige dónde quedan los pagos', 'err'); return; }
+      if (v === 'sin') body.sin_proveedor = true; else body.destino_id = +v;
+    }
+    try { await api('/api/compras/proveedores/eliminar', { method: 'POST', body });
+      closeModal(); toast('Proveedor eliminado ✓', 'ok'); await recargarCaches(); RENDER.admin();
     } catch (e) { toast(e.message, 'err'); }
   };
 }
