@@ -213,6 +213,14 @@ def _telefono_de_cita(c, rut):
         return ''
 
 
+def _vino_despues_del_ultimo_toque(candidato, ultima_cita_iso):
+    """True si el paciente se atendio despues del ultimo toque mostrado. Sin
+    toques registrados devuelve False: ante la duda, no se le insiste."""
+    toques = candidato.get('toques') or []
+    ultimo = max((t.get('fecha') or '' for t in toques), default='')
+    return bool(ultimo and ultima_cita_iso and ultima_cita_iso > ultimo)
+
+
 def _aplicar_barrido(reg, cfg, resultados, hoy):
     """Aplica sobre 'reg' (in-place) el resultado del barrido. 'resultados' es
     una lista de (date, citas). Separado de barrer() para poder probarlo sin
@@ -323,11 +331,17 @@ def _aplicar_barrido(reg, cfg, resultados, hoy):
             existente['poblacion'] = poblacion
             if existente.get('estado') == 'pendiente':
                 pass  # sigue pendiente, solo se refrescaron los datos.
+            elif (existente.get('estado') == 'completado'
+                  and not _vino_despues_del_ultimo_toque(existente, ultima_cita_iso)):
+                # Ya recibio sus dos toques y no ha vuelto a la clinica: sigue
+                # calificando por la MISMA cita vieja, asi que no es un caso
+                # nuevo. Antes se reactivaba aca y cada barrido semanal le
+                # reiniciaba los toques (lo proponia de nuevo dias despues).
+                pass
             elif existente.get('estado') in ('volvio', 'completado'):
-                # Un 'completado'/'volvio' no se resucita salvo que vuelva a
-                # calificar (ya estamos aca porque calificA de nuevo) -- se
-                # reactiva a 'pendiente' toque 1, siguiendo el patron de
-                # seguimiento_pc para 'convertido'/'completado'.
+                # 'volvio' (tuvo hora futura y volvio a quedar inactivo) o
+                # 'completado' que SI vino despues de su ultimo toque y se
+                # inactivo otra vez: caso nuevo -> 'pendiente' toque 1.
                 existente['estado'] = 'pendiente'
                 existente['proximo_toque'] = 1
                 existente['proxima_fecha'] = sumar_meses(
@@ -621,6 +635,30 @@ def marcar_mostrados(ruts, cfg=None):
             avanzados += 1
         _save_registro(reg)
     return avanzados
+
+
+def cerrar(items):
+    """Marca 'completado' a quienes ya recibieron sus dos toques pero figuran
+    'pendiente' (reparacion: hasta 2026-12-28 el barrido semanal los reiniciaba).
+    'items' = [{'rut', 'fecha'}], con 'fecha' = dia en que se mostro el toque 2.
+    No toca a quien se atendio despues de esa fecha: ese es un caso nuevo.
+    Devuelve cuantos cerro."""
+    cerrados = 0
+    with _LOCK:
+        reg = _load_registro()
+        candidatos = reg.get('candidatos', {})
+        for it in (items or []):
+            fecha = date.fromisoformat(str(it['fecha'])).isoformat()
+            rut = str(it['rut'])
+            c = candidatos.get(_rut_key(rut)) or candidatos.get(rut)
+            if not c or c.get('estado') != 'pendiente' or (c.get('ultima_cita') or '') > fecha:
+                continue
+            c['estado'] = 'completado'
+            c['proximo_toque'] = 3
+            c.setdefault('toques', []).append({'n': 2, 'fecha': fecha})
+            cerrados += 1
+        _save_registro(reg)
+    return cerrados
 
 
 def resumen():

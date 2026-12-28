@@ -253,6 +253,54 @@ class TestDosToques(unittest.TestCase):
         c = rc._load_registro()['candidatos']['11111111']
         self.assertEqual(c['proximo_toque'], 2)   # avanzo UNA vez, no dos
 
+    def _completar(self, f):
+        """Deja al paciente 'completado'; devuelve la fecha del toque 2."""
+        _barrer({f: [_cita('11111111', f, reason='Retiro Total')]})
+        segundo = HOY + timedelta(days=45)
+        for dia in (HOY, segundo):
+            with mock.patch.object(fechas, 'hoy_chile', return_value=dia):
+                rc.marcar_mostrados(['11111111'])
+        return segundo
+
+    def _rebarrer(self, citas_por_dia, hoy):
+        reg = rc._load_registro()
+        rc._aplicar_barrido(reg, rc.load_config(),
+                            [(date.fromisoformat(f), cs) for f, cs in citas_por_dia.items()], hoy)
+        rc._save_registro(reg)
+        return reg['candidatos']['11111111']
+
+    def test_completado_no_se_reinicia_con_el_barrido_semanal(self):
+        # Bug real (2026-12-28): cada lunes el barrido volvia a proponer como
+        # toque 1 a pacientes con el toque 2 recien mostrado.
+        f = _meses_atras(7).isoformat()
+        segundo = self._completar(f)
+        c = self._rebarrer({f: [_cita('11111111', f, reason='Retiro Total')]},
+                           segundo + timedelta(days=3))
+        self.assertEqual(c['estado'], 'completado')
+        self.assertEqual(len(c['toques']), 2)
+        self.assertEqual(rc.pendientes(fecha=segundo + timedelta(days=3)), [])
+
+    def test_completado_que_volvio_a_venir_y_se_inactivo_es_caso_nuevo(self):
+        f = _meses_atras(7).isoformat()
+        segundo = self._completar(f)
+        visita = (segundo + timedelta(days=10)).isoformat()
+        c = self._rebarrer({visita: [_cita('11111111', visita, reason='Retiro Total')]},
+                           segundo + timedelta(days=250))
+        self.assertEqual(c['estado'], 'pendiente')
+        self.assertEqual(c['proximo_toque'], 1)
+        self.assertEqual(c['toques'], [])
+
+    def test_cerrar_repara_y_respeta_a_quien_vino_despues(self):
+        f = _meses_atras(7).isoformat()
+        citas = {f: [_cita('11111111', f, reason='Retiro Total'),
+                     _cita('22222222', f, reason='Retiro Total')]}
+        _barrer(citas)
+        antes = (date.fromisoformat(f) - timedelta(days=1)).isoformat()
+        self.assertEqual(rc.cerrar([{'rut': '11111111', 'fecha': HOY.isoformat()},
+                                    {'rut': '22222222', 'fecha': antes}]), 1)
+        self.assertEqual([i['rut'] for i in rc.pendientes(fecha=HOY)], ['22222222'])
+        self.assertEqual(self._rebarrer(citas, HOY + timedelta(days=7))['estado'], 'completado')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

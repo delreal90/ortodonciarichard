@@ -6553,6 +6553,22 @@ def reactivacion_marcar_mostrados():
     return jsonify({'ok': True, 'avanzados': reactivacion.marcar_mostrados(ruts)})
 
 
+@app.route('/api/reactivacion/cerrar', methods=['POST'])
+def reactivacion_cerrar():
+    """Reparacion: cierra a quienes ya recibieron sus dos toques. Body
+    {items:[{rut, fecha}]}, fecha = dia en que se mostro el toque 2."""
+    if not _check_admin_token():
+        return jsonify({'ok': False, 'error': 'No autorizado'}), 403
+    items = (request.get_json(silent=True) or {}).get('items')
+    if not isinstance(items, list):
+        return jsonify({'ok': False, 'error': 'items debe ser una lista'}), 400
+    try:
+        cerrados = reactivacion.cerrar(items)
+    except (KeyError, TypeError, ValueError):
+        return jsonify({'ok': False, 'error': 'Cada item lleva rut y fecha (YYYY-MM-DD)'}), 400
+    return jsonify({'ok': True, 'cerrados': cerrados})
+
+
 @app.route('/api/reactivacion/config', methods=['GET'])
 def reactivacion_config_get():
     if not _check_admin_token():
