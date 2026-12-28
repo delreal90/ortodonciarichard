@@ -836,9 +836,11 @@ class TestInventarioHistorialSinRecurrentes(_Base):
         viejo = compras.historial_desde_minimo(compras.historial_desde_minimo())
         self.vieja = compras.crear_compra(dict(base, fecha=viejo), [])
         self.vieja_pend = compras.crear_compra(dict(base, fecha=viejo, detalle_pendiente=True), [])
+        # Empieza en el futuro: si ya le tocara, del 28 en adelante el alta crea la
+        # compra del mes y estas pruebas fallaban por la fecha del calendario.
         self.sub, _ = compras.crear_suscripcion({'nombre': 'Internet', 'monto': 1000, 'dia_mes': 28,
                                                  'categoria_id': self.insumos,
-                                                 'fecha_inicio': '2026-09-01'})
+                                                 'fecha_inicio': '2099-01-01'})
 
     def test_las_capacidades(self):
         self.assertIn('historial', compras.CAPS['inventario'])
