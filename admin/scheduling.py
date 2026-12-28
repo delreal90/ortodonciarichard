@@ -18,6 +18,7 @@ Nada de I/O de red aqui. dentidesk.py es quien habla con la API.
 import os
 import json
 import hashlib
+import unicodedata
 from pathlib import Path
 from datetime import datetime, date, time, timedelta
 
@@ -371,6 +372,33 @@ def restriccion_manana_reagenda(cfg, doc_key, hora_original, duracion_min):
         return False
     corte = cfg['horario'].get('corte_pm', '14:00')
     return (hora_original or '')[:5] < corte
+
+
+def _motivo_plano(texto):
+    """Nombre de motivo comparable: sin tildes, mayusculas ni espacios de mas."""
+    s = unicodedata.normalize('NFD', (texto or '').lower())
+    return ' '.join(''.join(ch for ch in s if unicodedata.category(ch) != 'Mn').split())
+
+
+def solo_despues_reagenda(cfg, motivo_label):
+    """True si una cita de este motivo NO se puede adelantar online.
+
+    Regla (pedido del usuario 2026-12-28, un paciente adelanto su cita de
+    'Placa'): hay citas que dependen de algo que se esta preparando (un aparato
+    de laboratorio, alineadores, el estudio del caso). La lista vive en
+    cfg['motivos_solo_despues'] con los nombres de DentiDesk y se edita en el
+    panel (Agenda online). Recepcion si puede adelantarlas en DentiDesk."""
+    objetivo = _motivo_plano(motivo_label)
+    return bool(objetivo) and any(
+        _motivo_plano(m) == objetivo for m in (cfg.get('motivos_solo_despues') or []))
+
+
+def es_posterior(fecha, hora, fecha_original, hora_original):
+    """True si (fecha, hora) es estrictamente despues de la cita original. Sin
+    hora original conocida, el mismo dia no cuenta como posterior."""
+    if fecha != fecha_original:
+        return fecha > fecha_original
+    return bool(hora_original) and (hora or '')[:5] > hora_original[:5]
 
 
 def horas_disponibles_libre(doc_id, target_date, libres, ocupados, cfg, ahora=None):

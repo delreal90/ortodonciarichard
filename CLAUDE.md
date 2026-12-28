@@ -2788,6 +2788,13 @@ NO hacer: "Conviértete en proveedor de tecnología" (Tech Provider) — es para
     para arrastrar citas a mano), `getAvailableHours` los devuelve como libres pero este filtro
     los saca de lo ofrecible online (pedido del usuario). Aplica a `horas_disponibles` y
     `horas_disponibles_libre`.
+  - **Citas que no se adelantan online (`scheduling.solo_despues_reagenda`, 2026-12-28):** los
+    motivos de `motivos_solo_despues` (`scheduling_config.json`: Placa, Instalar Digitrack,
+    refinamientos, Explicación Plan…) dependen de un aparato o estudio, así que al reagendar solo
+    se ofrecen horas **posteriores a la original**. La regla la hace cumplir `reservar-reagenda`
+    (código `solo_despues`); `reagendar-info` avisa y `disponibilidad-reagendar` filtra con
+    `despues_de=`. Se edita en el panel → Agenda online (local; hay que publicar). Recepción sí
+    puede adelantarlas en DentiDesk.
   - **Regla de almuerzo (`scheduling.restriccion_manana_reagenda`):** una cita de ORTODONCIA de
     60+ min agendada en la mañana (inicio < `corte_pm` 14:00) debe mantenerse en la mañana al
     reagendar (ej. Montaje/Retiro Total/Parcial). Una cita de la tarde SÍ puede pasar a la mañana.

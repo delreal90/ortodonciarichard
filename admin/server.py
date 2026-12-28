@@ -1255,6 +1255,8 @@ def agenda_reagendar_info():
         # Regla de almuerzo: una cita de mañana larga (ortodoncia, 60+ min) debe
         # mantenerse en la mañana al reagendar (ver scheduling.restriccion_manana_reagenda).
         solo_manana = scheduling.restriccion_manana_reagenda(cfg, doctor_key, hora_actual, duracion_min)
+        # Citas que dependen de un aparato o estudio: no se adelantan online.
+        solo_despues = scheduling.solo_despues_reagenda(cfg, motivo_label)
     except Exception:
         log.error('reagendar-info: error consultando DentiDesk id_agenda=%s fecha=%s', id_agenda, fecha, exc_info=True)
         return jsonify({'ok': False, 'error': 'Tuvimos un problema técnico momentáneo. Por favor intenta de nuevo en unos minutos.', 'codigo': 'error_dentidesk'}), 502
@@ -1265,7 +1267,7 @@ def agenda_reagendar_info():
         'doctor_foto': info.get('photo', ''),
         'motivo_label': motivo_label, 'duracion_min': duracion_min,
         'fecha_actual': fecha.isoformat(), 'hora_actual': hora_actual,
-        'solo_manana': solo_manana,
+        'solo_manana': solo_manana, 'solo_despues': solo_despues,
     })
 
 @app.route('/api/agenda/disponibilidad-reagendar', methods=['GET'])
@@ -1292,8 +1294,20 @@ def agenda_disponibilidad_reagendar():
     solo_am = str(request.args.get('solo_am', '')).strip() in ('1', 'true', 'yes', 'on')
     corte = cfg['horario'].get('corte_pm', '14:00')
 
+    # despues_de (YYYY-MM-DDTHH:MM): la cita no se puede adelantar, solo mostrar
+    # horas posteriores a la original. Es para no ofrecer lo que se va a rechazar:
+    # la regla la hace cumplir reservar-reagenda.
+    despues_de = None
+    if request.args.get('despues_de'):
+        try:
+            despues_de = datetime.strptime(request.args['despues_de'], '%Y-%m-%dT%H:%M')
+        except ValueError:
+            return jsonify({'ok': False, 'error': 'Parametros invalidos'}), 400
+
     hoy = fechas.hoy_chile()
     todos = scheduling.dias_habiles_ventana(hoy, cfg)
+    if despues_de:
+        todos = [d for d in todos if d >= despues_de.date()]
     PAGE = 6
     MAX_DIAS_REQ = 30
     offset = arg_int('offset', 0, minimo=0)
@@ -1304,6 +1318,9 @@ def agenda_disponibilidad_reagendar():
             horas = _horas_de_dia_libre(doctor, duracion_min, d, cfg)
             if solo_am:
                 horas = [h for h in horas if h < corte]
+            if despues_de:
+                horas = [h for h in horas if scheduling.es_posterior(
+                    d, h, despues_de.date(), despues_de.strftime('%H:%M'))]
             return d, horas
         except Exception:
             return d, []
@@ -2129,6 +2146,16 @@ def agenda_reservar_reagenda():
             log.warning('reservar-reagenda: viola regla de almuerzo id_agenda=%s doctor=%s fecha=%s hora=%s',
                         id_agenda, doctor, fecha, hora)
             return jsonify({'ok': False, 'error': 'Esta cita debe mantenerse en horario de mañana.', 'codigo': 'solo_manana'}), 409
+
+        # Citas que dependen de un aparato o estudio: solo hacia adelante.
+        if (scheduling.solo_despues_reagenda(cfg, motivo_label)
+                and not scheduling.es_posterior(fecha, hora, fecha_original, hora_original)):
+            log.warning('reservar-reagenda: intento de adelantar id_agenda=%s motivo=%r de %s %s a %s %s',
+                        id_agenda, motivo_label, fecha_original, hora_original, fecha, hora)
+            return jsonify({'ok': False, 'codigo': 'solo_despues',
+                            'error': 'Esta cita no se puede adelantar en línea, porque necesitamos ese '
+                                     'tiempo para prepararla. Elige una fecha posterior a tu hora actual '
+                                     'o escríbenos por WhatsApp.'}), 409
 
         # Revalidar en backend: ventana + anticipacion + disponibilidad (por
         # duracion, motivo-agnostico -- igual criterio que agenda_disponibilidad_reagendar).
@@ -2957,6 +2984,9 @@ def get_scheduling_config():
         'motivos': motivos,
         'especialidades': especialidades,
         'reglas': cfg['reglas'],
+        'motivos_solo_despues': cfg.get('motivos_solo_despues') or [],
+        'motivos_dentidesk': sorted(k for k in (cfg.get('motivos_id_reason_extra') or {})
+                                    if not k.startswith('_')),
         'sabias_que': [s for s in (cfg.get('sabias_que') or []) if isinstance(s, str)],
         'dentidesk_enabled': cfg['dentidesk']['enabled'],
     })
@@ -2973,6 +3003,12 @@ def set_scheduling_config():
     if 'sabias_que' in data:
         cfg['sabias_que'] = [str(s).strip() for s in (data['sabias_que'] or [])
                              if str(s).strip()][:30]
+
+    if 'motivos_solo_despues' in data:
+        conocidos = cfg.get('motivos_id_reason_extra') or {}
+        cfg['motivos_solo_despues'] = sorted({m for m in (data['motivos_solo_despues'] or [])
+                                              if isinstance(m, str) and m in conocidos
+                                              and not m.startswith('_')})
 
     for doc_id, doc_changes in (data.get('doctores') or {}).items():
         if doc_id not in cfg['doctores']:

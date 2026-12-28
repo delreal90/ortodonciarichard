@@ -40,6 +40,7 @@ const agenda = {
   reagendaExacto: false,   // true si /api/agenda/reagendar-info logró precargar doctor+motivo
   reagendaDuracion: null,  // duracion_min ORIGINAL de la cita (modo reagendaExacto)
   reagendaSoloManana: false, // true si la cita debe mantenerse antes de almuerzo (regla ortodoncia 60+ min AM)
+  reagendaDespuesDe: null,   // 'YYYY-MM-DDTHH:MM' si la cita NO se puede adelantar (aparatos, estudios)
   estudio: null,        // {etapa: 1|2, cita1: {fecha, fechaLegible, hora}} si es Estudio Integral
   filtroMinFecha: null, // 'YYYY-MM-DD': solo mostrar días >= esta fecha (cita 2 del estudio)
 };
@@ -286,6 +287,7 @@ async function _reagendaResolverInfo() {
       agenda.reagendaExacto = true;
       agenda.reagendaDuracion = info.duracion_min;
       agenda.reagendaSoloManana = !!info.solo_manana;
+      agenda.reagendaDespuesDe = info.solo_despues ? `${info.fecha_actual}T${info.hora_actual || '23:59'}` : null;
       agenda.sel.doctor = doc.key;
       agenda.sel.doctorNombre = info.doctor_nombre || doc.name;
       agenda.sel.doctorFoto = info.doctor_foto || doc.photo;
@@ -345,6 +347,7 @@ function cerrarAgenda() {
   agenda.reagendaExacto = false;
   agenda.reagendaDuracion = null;
   agenda.reagendaSoloManana = false;
+  agenda.reagendaDespuesDe = null;
   agenda._reagendaInfoIntentado = false;
   // Cerrar también abandona el link pre-cargado: reabrir con el botón normal
   // empieza una reserva limpia (mismo criterio que reagenda). Para volver a
@@ -724,13 +727,14 @@ function _disponibilidadUrl(offset, minDias) {
   const doctor = agenda.sel.doctor;
   if (agenda.reagendaExacto) {
     const soloAm = agenda.reagendaSoloManana ? '&solo_am=1' : '';
-    return `/api/agenda/disponibilidad-reagendar?doctor=${doctor}&duracion=${agenda.reagendaDuracion}${soloAm}&offset=${offset}&min_dias=${minDias}`;
+    const despues = agenda.reagendaDespuesDe ? `&despues_de=${encodeURIComponent(agenda.reagendaDespuesDe)}` : '';
+    return `/api/agenda/disponibilidad-reagendar?doctor=${doctor}&duracion=${agenda.reagendaDuracion}${soloAm}${despues}&offset=${offset}&min_dias=${minDias}`;
   }
   return `/api/agenda/disponibilidad?doctor=${doctor}&motivo=${agenda.sel.motivo}&offset=${offset}&min_dias=${minDias}`;
 }
 
 function _dispoKey(doctor, motivo) {
-  return agenda.reagendaExacto ? (doctor + '|reagenda|' + agenda.reagendaDuracion) : (doctor + '|' + motivo);
+  return agenda.reagendaExacto ? (doctor + '|reagenda|' + agenda.reagendaDuracion + '|' + (agenda.reagendaDespuesDe || '')) : (doctor + '|' + motivo);
 }
 
 function prefetchDisponibilidad(doctor, motivo) {
@@ -1003,6 +1007,9 @@ async function pasoFechaHora() {
     return pasoError('No pudimos cargar las horas en este momento.', () => pasoFechaHora());
   }
   if (!agenda.dias.length) {
+    if (agenda.reagendaExacto && agenda.reagendaDespuesDe) {
+      return pasoError('Esta cita solo se puede cambiar para más adelante y no hay horas posteriores disponibles en línea. Tu hora actual sigue agendada. Escríbenos por WhatsApp y te ayudamos.');
+    }
     return pasoError('No hay horas disponibles en este momento. Escríbenos por WhatsApp y te ayudamos.');
   }
   track('horas', agenda._horasT0 ? Date.now() - agenda._horasT0 : undefined);
@@ -1057,6 +1064,7 @@ function _cabeceraFechaHora() {
     ${avisoUrgenciaHTML()}
     ${avisoEstudioHTML()}
     ${avisoSoloMananaHTML()}
+    ${avisoSoloDespuesHTML()}
     <h3 class="agenda-q">Elige día y hora</h3>`;
 }
 
@@ -1066,6 +1074,14 @@ function avisoSoloMananaHTML() {
   if (!(agenda.reagendaExacto && agenda.reagendaSoloManana)) return '';
   return `<div class="agenda-urgencia" style="margin-bottom:10px">
     <p><i class="fas fa-sun"></i> Por el tipo de cita, solo mostramos horarios de <strong>mañana</strong>.</p>
+  </div>`;
+}
+
+// Aviso cuando la cita no se puede adelantar (hay un aparato o estudio en preparación).
+function avisoSoloDespuesHTML() {
+  if (!(agenda.reagendaExacto && agenda.reagendaDespuesDe)) return '';
+  return `<div class="agenda-urgencia" style="margin-bottom:10px">
+    <p><i class="fas fa-calendar-plus"></i> Necesitamos tiempo para preparar esta cita, por lo que solo mostramos horas <strong>posteriores a tu hora actual</strong>. Si necesitas venir antes, escríbenos.</p>
   </div>`;
 }
 

@@ -412,6 +412,77 @@ class TestReagendaSoloElDueno(_EndpointBase):
         self.assertEqual([c['fecha'] for c in sin_la_propia], ['2026-08-13'])
 
 
+class TestNoAdelantar(_EndpointBase):
+    """2026-12-28: un paciente adelanto por la web su cita de 'Placa', y la placa
+    no iba a estar lista. Los motivos de cfg['motivos_solo_despues'] solo se
+    pueden mover hacia adelante."""
+
+    def _reagendar(self, fecha, hora, motivo='Placa', original='2026-08-20'):
+        cita = {'Status': 'No confirmado', 'ProfessionalName': 'Alberto Del Real',
+                'Reason': motivo, 'duration': 15, 'time': '10:00:00', 'PatientDocument': RUT_DUENO}
+        cuerpo = {'id_agenda': '555', 'fecha_original': original, 'doctor': 'alberto',
+                  'fecha': fecha, 'hora': hora, 'rut': RUT_DUENO,
+                  'nombres': 'Ana', 'apellidos': 'Prueba', 'email': 'a@example.cl'}
+        with mock.patch.object(server.dentidesk, 'info_cita', return_value=cita), \
+             mock.patch.object(server.scheduling, 'dentro_de_ventana', return_value=False), \
+             mock.patch.object(server.dentidesk, 'crear_cita') as crear:
+            r = self.client.post('/api/agenda/reservar-reagenda', json=cuerpo)
+        crear.assert_not_called()
+        return r.get_json()['codigo']
+
+    # dentro_de_ventana=False corta justo despues de la regla: 'fuera_de_ventana'
+    # significa "esta regla lo dejo pasar".
+    def test_el_servidor_rechaza_adelantar(self):
+        for fecha, hora in (('2026-08-19', '17:00'), ('2026-08-20', '09:00'), ('2026-08-20', '10:00')):
+            with self.subTest(fecha=fecha, hora=hora):
+                self.assertEqual(self._reagendar(fecha, hora), 'solo_despues')
+
+    def test_hacia_adelante_si_se_puede(self):
+        for fecha, hora in (('2026-08-20', '11:00'), ('2026-08-21', '09:00')):
+            with self.subTest(fecha=fecha, hora=hora):
+                self.assertEqual(self._reagendar(fecha, hora), 'fuera_de_ventana')
+
+    def test_un_control_si_se_puede_adelantar(self):
+        self.assertEqual(self._reagendar('2026-08-19', '09:00', 'Control Fijo'), 'fuera_de_ventana')
+
+    def test_la_lista_versionada(self):
+        cfg = _cfg_real()
+        for m in ('Placa', 'placa ', 'Instalar Digitrack', 'Instalar Refinamiento Digitrack',
+                  'Explicacion Plan Tratamiento'):
+            self.assertTrue(scheduling.solo_despues_reagenda(cfg, m), m)
+        for m in ('Control Fijo', 'Reparación Placa', 'Bracket Suelto', '', None):
+            self.assertFalse(scheduling.solo_despues_reagenda(cfg, m), m)
+        for m in cfg['motivos_solo_despues']:   # un nombre mal escrito no protegeria nada
+            self.assertIn(m, cfg['motivos_id_reason_extra'])
+
+    def test_info_avisa_al_navegador(self):
+        for motivo, esperado in (('Placa', True), ('Control Fijo', False)):
+            cita = {'Status': 'No confirmado', 'ProfessionalName': 'Alberto Del Real',
+                    'Reason': motivo, 'duration': 15, 'time': '10:00:00'}
+            with mock.patch.object(server.dentidesk, 'info_cita', return_value=cita):
+                self.assertIs(self._get().get_json()['solo_despues'], esperado)
+
+    def test_disponibilidad_solo_muestra_lo_posterior(self):
+        dias = [date(2026, 8, 19), date(2026, 8, 20), date(2026, 8, 21)]
+        with mock.patch.object(server.scheduling, 'dias_habiles_ventana', return_value=dias), \
+             mock.patch.object(server, '_horas_de_dia_libre', return_value=['09:00', '10:00', '11:00']):
+            url = '/api/agenda/disponibilidad-reagendar?doctor=alberto&duracion=15'
+            con = self.client.get(url + '&despues_de=2026-08-20T10:00').get_json()['dias']
+            sin = self.client.get(url).get_json()['dias']
+            mala = self.client.get(url + '&despues_de=ayer')
+        self.assertEqual([(d['fecha'], d['horas']) for d in con],
+                         [('2026-08-20', ['11:00']), ('2026-08-21', ['09:00', '10:00', '11:00'])])
+        self.assertEqual(len(sin), 3)
+        self.assertEqual(mala.status_code, 400)
+
+    def test_el_panel_guarda_la_lista(self):
+        with mock.patch.object(server.scheduling, 'save_config') as guardar:
+            r = self.client.post('/api/scheduling-config',
+                                 json={'motivos_solo_despues': ['Placa', 'No Existe', '_comment']})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(guardar.call_args[0][0]['motivos_solo_despues'], ['Placa'])
+
+
 class TestNombreAlPublico(unittest.TestCase):
     """/api/agenda/paciente es publica: RUT -> nombre completo + etapa de
     tratamiento era un dato de salud con nombre y apellido para cualquiera."""

@@ -205,6 +205,7 @@
       <div class="card" id="agenda-estado" style="margin-bottom:18px"></div>
       <div class="card" id="agenda-global" style="margin-bottom:18px"></div>
       <div class="card" id="agenda-motivos" style="margin-bottom:18px"></div>
+      <div class="card" id="agenda-solo-despues" style="margin-bottom:18px"></div>
       <div class="card" id="agenda-sabias" style="margin-bottom:18px"></div>
       <div id="agenda-doctores"></div>
       <button class="btn btn-primary" style="margin-top:8px" onclick="saveAgenda()">Guardar configuración</button>
@@ -5159,6 +5160,8 @@ async function loadAgenda() {
   // Motivos y especialidades
   renderMotivoPanel();
 
+  renderSoloDespues();
+
   // Frases "¿Sabías qué?" (rotan mientras el paciente espera las horas)
   const frases = (AGENDA_CFG.sabias_que || []).join('\n');
   document.getElementById('agenda-sabias').innerHTML = `
@@ -5182,6 +5185,26 @@ async function loadAgenda() {
           <input type="number" min="0" max="100" class="ag-val" data-franja="${key}" value="${d.ocupacion[key]}" style="width:72px;padding:6px;border:1px solid #cbd5e0;border-radius:6px"> % ocupado
         </div>`).join('')}
     </div>`).join('');
+}
+
+// Citas que el paciente NO puede adelantar al reagendar online.
+function renderSoloDespues() {
+  const marcados = new Set(AGENDA_CFG.motivos_solo_despues || []);
+  const nombres = (AGENDA_CFG.motivos_dentidesk || []).slice()
+    .sort((a, b) => (marcados.has(b) - marcados.has(a)) || a.localeCompare(b, 'es'));
+  document.getElementById('agenda-solo-despues').innerHTML = `
+    <h3 style="margin-bottom:6px">Citas que no se pueden adelantar online</h3>
+    <p style="font-size:.82rem;color:#718096;margin-bottom:10px">Marca las citas que dependen de un aparato o estudio. Al reagendar por internet, el paciente solo podrá elegir una hora posterior a la que ya tiene. Recepción puede adelantarlas igual desde DentiDesk.</p>
+    <input type="search" placeholder="Buscar tipo de cita…" oninput="filtrarSoloDespues(this.value)" style="width:100%;padding:7px 10px;border:1px solid #cbd5e0;border-radius:6px;margin-bottom:10px">
+    <div style="max-height:320px;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:4px 14px">
+      ${nombres.map(n => `<label class="sd-item" style="font-size:.88rem;font-weight:400"><input type="checkbox" class="sd-check" value="${_esc(n)}" ${marcados.has(n) ? 'checked' : ''}> ${_esc(n)}</label>`).join('')}
+    </div>`;
+}
+function filtrarSoloDespues(q) {
+  const plano = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  document.querySelectorAll('#agenda-solo-despues .sd-item').forEach(l => {
+    l.style.display = plano(l.textContent).includes(plano(q.trim())) ? '' : 'none';
+  });
 }
 
 function _slugify(s) {
@@ -5326,10 +5349,12 @@ async function saveAgenda() {
     .split('\n').map(s => s.trim()).filter(Boolean);
   const r = await api('/api/scheduling-config', 'POST', {
     doctores, anticipacion_minima_horas: anticipacion, motivos, especialidades, sabias_que,
+    motivos_solo_despues: [...document.querySelectorAll('.sd-check:checked')].map(c => c.value),
   });
   if (r.ok) {
     AGENDA_CFG = await api('/api/scheduling-config');
     renderMotivoPanel();
+    renderSoloDespues();
   }
   toast(r.ok ? 'Configuración guardada ✓' : 'Error al guardar', r.ok);
 }
